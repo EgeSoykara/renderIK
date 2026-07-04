@@ -1,0 +1,379 @@
+@page "/LeaveApprovals"
+@using System.ComponentModel.DataAnnotations
+@using IK.Web.Database
+@using IK.Web.Models
+@using IK.Web.Services
+@using Microsoft.EntityFrameworkCore
+@inject UserSession UserSession
+@inject NavigationManager NavigationManager
+@inject PageAccessService PageAccessService
+
+<h3>Leave Approvals</h3>
+
+<MudText Typo="Typo.body1" Class="mb-4">
+    Approval rows are created by leave requests. Use this page to record the manager or Human Resources decision through the leave request service.
+</MudText>
+
+@if (FeedbackMessage is not null && !IsLeaveApprovalDialogOpen)
+{
+    <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+}
+<MudDialog @bind-Visible="IsLeaveApprovalDialogOpen" Options="LeaveApprovalDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Record Approval Decision</MudText>
+    </TitleContent>
+    <DialogContent>
+        @if (FeedbackMessage is not null)
+        {
+            <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+        }
+        <EditForm Model="@Form" OnValidSubmit="OnValidSubmit" OnInvalidSubmit="OnInvalidSubmit" FormName="LeaveApprovalsForm">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <MudSelect T="int" @bind-Value="Form.RequestId" Label="Leave Request">
+                @foreach (var req in PendingRequests)
+                {
+                    var employeeName = req.Employee != null
+                        ? $"{req.Employee.FirstName} {req.Employee.LastName}"
+                        : $"Employee ID {req.EmployeeId}";
+                    <MudSelectItem T="int" Value="@req.RequestId">
+                        @($"Req #{req.RequestId} - {employeeName}")
+                    </MudSelectItem>
+                }
+            </MudSelect>
+            <MudSelect T="LeaveApproverRole?" @bind-Value="Form.ApproverRole" Label="Approver Role">
+                <MudSelectItem Value="@((LeaveApproverRole?)LeaveApproverRole.Manager)">Manager</MudSelectItem>
+                <MudSelectItem Value="@((LeaveApproverRole?)LeaveApproverRole.HumanResources)">Human Resources</MudSelectItem>
+            </MudSelect>
+            <MudSelect T="int" @bind-Value="Form.ApproverEmployeeId" Label="Approver">
+                @foreach (var emp in ExistingEmployees)
+                {
+                    <MudSelectItem T="int" Value="@emp.EmployeeId">
+                        @($"{emp.FirstName} {emp.LastName} (ID {emp.EmployeeId})")
+                    </MudSelectItem>
+                }
+            </MudSelect>
+            <MudSelect T="LeaveApprovalDecision?" @bind-Value="Form.Decision" Label="Decision">
+                <MudSelectItem Value="@((LeaveApprovalDecision?)LeaveApprovalDecision.Approved)">Approved</MudSelectItem>
+                <MudSelectItem Value="@((LeaveApprovalDecision?)LeaveApprovalDecision.Rejected)">Rejected</MudSelectItem>
+            </MudSelect>
+            <MudTextField T="string" @bind-Value="Form.Comment" Label="Comment" Lines="3" />
+            <div class="d-flex justify-end gap-2 mt-4">
+                <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CloseLeaveApprovalDialog">
+                    Cancel
+                </MudButton>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary">
+                    Record Decision
+                </MudButton>
+            </div>
+        </EditForm>
+    </DialogContent>
+</MudDialog>
+
+<MudDivider Class="my-4" />
+
+<MudDialog @bind-Visible="IsSearchDialogOpen">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Search Leave Approvals</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField T="int?" @bind-Value="SearchForm.ApprovalId" Label="Approval ID" />
+        <MudTextField T="int?" @bind-Value="SearchForm.RequestId" Label="Request ID" />
+        <MudTextField T="int?" @bind-Value="SearchForm.ApproverEmployeeId" Label="Approver Employee ID" />
+        <MudSelect T="LeaveApproverRole?" @bind-Value="SearchForm.ApproverRole" Label="Approver Role" Clearable="true">
+            <MudSelectItem T="LeaveApproverRole?" Value="@(null)">Any</MudSelectItem>
+            <MudSelectItem T="LeaveApproverRole?" Value="@((LeaveApproverRole?)LeaveApproverRole.Manager)">Manager</MudSelectItem>
+            <MudSelectItem T="LeaveApproverRole?" Value="@((LeaveApproverRole?)LeaveApproverRole.HumanResources)">Human Resources</MudSelectItem>
+        </MudSelect>
+        <MudSelect T="LeaveApprovalDecision?" @bind-Value="SearchForm.Decision" Label="Decision" Clearable="true">
+            <MudSelectItem T="LeaveApprovalDecision?" Value="@(null)">Any</MudSelectItem>
+            <MudSelectItem T="LeaveApprovalDecision?" Value="@((LeaveApprovalDecision?)LeaveApprovalDecision.Approved)">Approved</MudSelectItem>
+            <MudSelectItem T="LeaveApprovalDecision?" Value="@((LeaveApprovalDecision?)LeaveApprovalDecision.Rejected)">Rejected</MudSelectItem>
+        </MudSelect>
+        <div class="d-flex justify-end gap-2 mt-4">
+            <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CloseSearchDialog">Cancel</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="PerformSearchAsync">Search</MudButton>
+        </div>
+    </DialogContent>
+</MudDialog>
+
+<MudTable Items="@RecentLeaveApprovals" Dense="true" Hover="true">
+    <ToolBarContent>
+        <MudSpacer />
+        <MudIconButton class="mr-5" OnClick="OpenSearchDialog" Icon="@Icons.Material.Filled.Search" Color="Color.Primary"/>
+        <MudFab OnClick="OpenLeaveApprovalDialog" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Size="Size.Small" />
+    </ToolBarContent>
+    <HeaderContent>
+        <MudTh>ApprovalId</MudTh>
+        <MudTh>RequestId</MudTh>
+        <MudTh>ApproverRole</MudTh>
+        <MudTh>ApproverEmployeeId</MudTh>
+        <MudTh>Decision</MudTh>
+        <MudTh>DecisionDate</MudTh>
+        <MudTh>Comment</MudTh>
+        <MudTh>Actions</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="ApprovalId">@context.ApprovalId</MudTd>
+        <MudTd DataLabel="RequestId">@context.RequestId</MudTd>
+        <MudTd DataLabel="ApproverRole">@context.ApproverRole</MudTd>
+        <MudTd DataLabel="ApproverEmployeeId">@context.ApproverEmployeeId</MudTd>
+        <MudTd DataLabel="Decision">@context.Decision</MudTd>
+        <MudTd DataLabel="DecisionDate">@FormatDecisionDate(context.DecisionDate)</MudTd>
+        <MudTd DataLabel="Comment">@context.Comment</MudTd>
+        <MudTd DataLabel="Actions">
+            <div class="d-flex gap-2">
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error"
+                            StartIcon="@Icons.Material.Filled.Delete"
+                            OnClick="@(() => DeleteLeaveApprovalAsync(context.ApprovalId))">Delete</MudButton>
+            </div>
+        </MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        <MudText>No approval rows saved yet.</MudText>
+    </NoRecordsContent>
+</MudTable>
+
+@code {
+    private bool IsLeaveApprovalDialogOpen { get; set; }
+    private bool IsSearchDialogOpen { get; set; }
+    private static readonly DialogOptions LeaveApprovalDialogOptions = new()
+    {
+        BackdropClick = false,
+        CloseOnEscapeKey = false
+    };
+    private LeaveApprovalDecisionForm Form { get; set; } = new();
+    private LeaveApprovalSearchForm SearchForm { get; set; } = new();
+    private List<LeaveApproval> RecentLeaveApprovals { get; set; } = [];
+    private List<Employee> ExistingEmployees { get; set; } = [];
+    private List<LeaveRequest> PendingRequests { get; set; } = [];
+
+    private Severity FeedbackSeverity { get; set; } = Severity.Info;
+    private string? FeedbackMessage { get; set; }
+
+    [Inject]
+    public HumanResourcesDbContext Database { get; set; } = null!;
+
+    [Inject]
+    public LeaveRequestService LeaveRequestService { get; set; } = null!;
+
+    [Inject]
+    public IDialogService DialogService { get; set; } = null!;
+
+    [Inject]
+    public AuditLogService AuditLogService { get; set; } = null!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await PageAccessService.CanAccessLeaveApprovalsAsync(UserSession.CurrentUser))
+        {
+            NavigationManager.NavigateTo("/unauthorized", replace: true);
+            return;
+        }
+        Form = new LeaveApprovalDecisionForm();
+        await LoadDataAsync();
+    }
+
+    private async Task OnValidSubmit(EditContext context)
+    {
+        try
+        {
+            var approve = Form.Decision == LeaveApprovalDecision.Approved;
+
+            if (Form.ApproverRole == LeaveApproverRole.Manager)
+            {
+                await LeaveRequestService.ManagerDecisionAsync(
+                    Form.RequestId, Form.ApproverEmployeeId, approve, Form.Comment, ActorId());
+            }
+            else
+            {
+                await LeaveRequestService.HumanResourcesDecisionAsync(
+                    Form.RequestId, Form.ApproverEmployeeId, approve, Form.Comment, ActorId());
+            }
+
+            SetFeedback(Severity.Success, BuildSuccessMessage(Form.ApproverRole!.Value, approve));
+            Form = new LeaveApprovalDecisionForm();
+            IsLeaveApprovalDialogOpen = false;
+            await LoadDataAsync();
+        }
+        catch (InvalidOperationException ex)
+        {
+            SetFeedback(Severity.Error, ex.Message);
+        }
+        catch (DbUpdateException ex)
+        {
+            SetFeedback(Severity.Error, ex.GetBaseException().Message);
+        }
+    }
+
+    private void OnInvalidSubmit(EditContext context)
+    {
+        SetFeedback(Severity.Error, "Please correct the validation errors and submit again.");
+    }
+
+    private void OpenLeaveApprovalDialog()
+    {
+        Form = new LeaveApprovalDecisionForm();
+        FeedbackMessage = null;
+        IsLeaveApprovalDialogOpen = true;
+    }
+
+    private void CloseLeaveApprovalDialog()
+    {
+        Form = new LeaveApprovalDecisionForm();
+        FeedbackMessage = null;
+        IsLeaveApprovalDialogOpen = false;
+    }
+
+    private async Task DeleteLeaveApprovalAsync(int approvalId)
+    {
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            "Confirm Delete",
+            "Are you sure you want to delete this approval? This action cannot be undone.",
+            yesText: "Delete", cancelText: "Cancel");
+        if (confirmed != true) return;
+
+        try
+        {
+            var approval = await Database.LeaveApprovals.FirstOrDefaultAsync(a => a.ApprovalId == approvalId);
+            if (approval is null) { SetFeedback(Severity.Error, "Approval was not found."); return; }
+
+            Database.LeaveApprovals.Remove(approval);
+            await AuditLogService.AppendAsync(AuditActionType.LeaveApprovalDeleted, nameof(LeaveApproval), approvalId.ToString(), ActorId(), null);
+            await Database.SaveChangesAsync();
+            SetFeedback(Severity.Success, $"Approval (ID {approvalId}) was deleted.");
+            await LoadDataAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            SetFeedback(Severity.Error, $"Approval could not be deleted. {ex.GetBaseException().Message}");
+        }
+    }
+
+    private async Task LoadDataAsync()
+    {
+        PendingRequests = await Database.LeaveRequests
+            .Include(r => r.Employee)
+            .AsNoTracking()
+            .OrderByDescending(r => r.RequestId)
+            .ToListAsync();
+
+        ExistingEmployees = await Database.Employees
+            .AsNoTracking()
+            .OrderBy(e => e.FirstName)
+            .ToListAsync();
+
+        RecentLeaveApprovals = await Database.LeaveApprovals
+            .AsNoTracking()
+            .OrderByDescending(approval => approval.CreatedAt)
+            .Take(25)
+            .ToListAsync();
+    }
+
+    private void OpenSearchDialog()
+    {
+        SearchForm = new LeaveApprovalSearchForm();
+        IsSearchDialogOpen = true;
+    }
+
+    private void CloseSearchDialog()
+    {
+        IsSearchDialogOpen = false;
+    }
+
+    private async Task PerformSearchAsync()
+    {
+        var query = Database.LeaveApprovals.AsNoTracking().AsQueryable();
+
+        if (SearchForm.ApprovalId.HasValue)
+            query = query.Where(a => a.ApprovalId == SearchForm.ApprovalId.Value);
+
+        if (SearchForm.RequestId.HasValue)
+            query = query.Where(a => a.RequestId == SearchForm.RequestId.Value);
+
+        if (SearchForm.ApproverEmployeeId.HasValue)
+            query = query.Where(a => a.ApproverEmployeeId == SearchForm.ApproverEmployeeId.Value);
+
+        if (SearchForm.ApproverRole.HasValue)
+            query = query.Where(a => a.ApproverRole == SearchForm.ApproverRole.Value);
+
+        if (SearchForm.Decision.HasValue)
+            query = query.Where(a => a.Decision == SearchForm.Decision.Value);
+
+        RecentLeaveApprovals = await query.OrderByDescending(a => a.ApprovalId).Take(25).ToListAsync();
+        IsSearchDialogOpen = false;
+    }
+
+    private static string BuildSuccessMessage(LeaveApproverRole approverRole, bool approve)
+    {
+        return approverRole switch
+        {
+            LeaveApproverRole.Manager when approve =>
+                "Manager approval recorded and the Human Resources step is now pending.",
+            LeaveApproverRole.Manager =>
+                "Manager rejection recorded and the request was closed.",
+            LeaveApproverRole.HumanResources when approve =>
+                "Human Resources approval recorded and the leave balance was updated.",
+            _ =>
+                "Human Resources rejection recorded and the request was closed."
+        };
+    }
+
+    private static string FormatDecisionDate(DateTimeOffset? decisionDate)
+    {
+        return decisionDate?.ToLocalTime().ToString("g") ?? "-";
+    }
+
+    private void SetFeedback(Severity severity, string message)
+    {
+        FeedbackSeverity = severity;
+        FeedbackMessage = message;
+    }
+
+    private string ActorId() => UserSession.CurrentUser?.UserName ?? "System";
+
+    private sealed class LeaveApprovalDecisionForm : IValidatableObject
+    {
+        [Range(1, int.MaxValue, ErrorMessage = "Request ID is required.")]
+        public int RequestId { get; set; }
+
+        public LeaveApproverRole? ApproverRole { get; set; }
+
+        [Range(1, int.MaxValue, ErrorMessage = "Approver employee ID is required.")]
+        public int ApproverEmployeeId { get; set; }
+
+        public LeaveApprovalDecision? Decision { get; set; }
+
+        [MaxLength(500)]
+        public string? Comment { get; set; }
+
+        public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+        {
+            if (ApproverRole is null)
+            {
+                yield return new ValidationResult("Approver role is required.", [nameof(ApproverRole)]);
+            }
+
+            if (Decision is null)
+            {
+                yield return new ValidationResult("Decision is required.", [nameof(Decision)]);
+            }
+
+            if (Decision == LeaveApprovalDecision.Rejected && string.IsNullOrWhiteSpace(Comment))
+            {
+                yield return new ValidationResult(
+                    "Rejected approvals must include a reason.",
+                    [nameof(Comment)]);
+            }
+        }
+    }
+
+    private sealed class LeaveApprovalSearchForm
+    {
+        public int? ApprovalId { get; set; }
+        public int? RequestId { get; set; }
+        public int? ApproverEmployeeId { get; set; }
+        public LeaveApproverRole? ApproverRole { get; set; }
+        public LeaveApprovalDecision? Decision { get; set; }
+    }
+}

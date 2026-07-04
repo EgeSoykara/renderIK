@@ -1,0 +1,105 @@
+@page "/Dashboard"
+@using IK.Web.Database
+@using IK.Web.Models
+@using Microsoft.EntityFrameworkCore
+@using IK.Web.Services
+@inject UserSession UserSession
+@inject NavigationManager NavigationManager
+@inject PageAccessService PageAccessService
+
+<PageTitle>İK Personel Sicil ve İzin Modülü</PageTitle>
+
+<h1>İK Personel Sicil ve İzin Modülü</h1>
+
+@if (SelectedEmployee is not null)
+{
+    <MudPaper Class="pa-4 mb-4">
+        <MudText Typo="Typo.h6">Employee Detail</MudText>
+        <MudText><strong>EmployeeId:</strong> @SelectedEmployee.EmployeeId</MudText>
+        <MudText><strong>Name:</strong> @SelectedEmployee.FirstName @SelectedEmployee.LastName</MudText>
+        <MudText><strong>Sicil No:</strong> @SelectedEmployee.SicilNo</MudText>
+        <MudText><strong>KKTC Kimlik No:</strong> @SelectedEmployee.KktcKimlikNo</MudText>
+        <MudText><strong>Department:</strong> @SelectedEmployee.Department.DepartmentName</MudText>
+        <MudText><strong>Manager:</strong> @ManagerDisplayName</MudText>
+        <MudText><strong>Status:</strong> @SelectedEmployee.Status</MudText>
+        <MudText><strong>Start Date:</strong> @FormatStartDate(SelectedEmployee.StartDate)</MudText>
+        <MudText><strong>Leave Balance:</strong> @(SelectedEmployeeLeaveBalance?.RemainingDays.ToString() ?? "Not available")</MudText>
+    </MudPaper>
+}
+
+@code {
+    private Employee? SelectedEmployee { get; set; }
+    private LeaveBalance? SelectedEmployeeLeaveBalance { get; set; }
+    private Severity FeedbackSeverity { get; set; } = Severity.Info;
+    private string? FeedbackMessage { get; set; }
+    private string ManagerDisplayName { get; set; } = "Not assigned";
+
+    [Inject]
+    public HumanResourcesDbContext Database { get; set; } = null!;
+
+    [SupplyParameterFromQuery(Name = "employeeId")]
+    public int? RequestedEmployeeId { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!PageAccessService.CanAccessAuthenticatedPages(UserSession.CurrentUser,0))
+        {
+            NavigationManager.NavigateTo("/login", replace: true);
+            return;
+        }
+
+        await LoadSelectedEmployeeAsync();
+    }
+
+    private async Task LoadSelectedEmployeeAsync()
+    {
+        var employeeId = RequestedEmployeeId ?? UserSession.CurrentEmployee?.EmployeeId;
+
+        if (employeeId is null)
+        {
+            SelectedEmployee = null;
+            SelectedEmployeeLeaveBalance = null;
+            ManagerDisplayName = "Not assigned";
+            SetFeedback(Severity.Warning, "Employee ID could not be resolved from the session or query string.");
+            return;
+        }
+
+        SelectedEmployee = await Database.Employees
+            .AsNoTracking()
+            .Include(employee => employee.Department)
+            .Include(employee => employee.Manager)
+            .SingleOrDefaultAsync(employee => employee.EmployeeId == employeeId.Value);
+
+        SelectedEmployeeLeaveBalance = await Database.LeaveBalances
+            .AsNoTracking()
+            .SingleOrDefaultAsync(balance => balance.EmployeeId == employeeId.Value);
+
+        if (SelectedEmployee is null)
+        {
+            SelectedEmployee = null;
+            SelectedEmployeeLeaveBalance = null;
+            ManagerDisplayName = "Not assigned";
+            SetFeedback(Severity.Error, $"Employee ID {employeeId.Value} was not found.");
+            return;
+        }
+
+        ManagerDisplayName = SelectedEmployee.Manager is null
+            ? "Not assigned"
+            : $"{SelectedEmployee.Manager.FirstName} {SelectedEmployee.Manager.LastName} (ID {SelectedEmployee.Manager.EmployeeId})";
+
+        SetFeedback(
+            Severity.Success,
+            $"Employee {SelectedEmployee.FirstName} {SelectedEmployee.LastName} (ID {SelectedEmployee.EmployeeId}) loaded successfully.");
+    }
+
+    private static string FormatStartDate(DateTime? startDate)
+    {
+        return startDate?.ToString("dd.MM.yyyy") ?? "-";
+    }
+
+    private void SetFeedback(Severity severity, string message)
+    {
+        FeedbackSeverity = severity;
+        FeedbackMessage = message;
+    }
+}

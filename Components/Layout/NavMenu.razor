@@ -1,0 +1,60 @@
+@using IK.Web.Services
+@inject UserSession UserSession
+@inject PageAccessService PageAccessService
+
+<MudNavMenu>
+    <MudNavLink Href="/Dashboard" Match="NavLinkMatch.All">Dashboard</MudNavLink>
+    <MudNavGroup Title="Tables" Expanded="true">
+        @if (_canAccessEmployees)
+        {
+            <MudNavLink Href="/Employees" Match="NavLinkMatch.Prefix">Employee</MudNavLink>
+        }
+        @if (_canAccessDepartments)
+        {
+            <MudNavLink Href="/Departments" Match="NavLinkMatch.Prefix">Department</MudNavLink>
+        }
+        @if (_canAccessLeaveTypes)
+        {
+            <MudNavLink Href="/LeaveTypes" Match="NavLinkMatch.Prefix">LeaveTypes</MudNavLink>
+        }
+        @if (_canAccessLeaveBalances)
+        {
+            <MudNavLink Href="/LeaveBalances" Match="NavLinkMatch.Prefix">LeaveBalances</MudNavLink>
+        }
+        @if (_canAccessLeaveRequests)
+        {
+            <MudNavLink Href="/LeaveRequests" Match="NavLinkMatch.Prefix">LeaveRequests</MudNavLink>
+        }
+        @if (_canAccessLeaveApprovals)
+        {
+            <MudNavLink Href="/LeaveApprovals" Match="NavLinkMatch.Prefix">LeaveApprovals</MudNavLink>
+        }
+        @if (_canAccessAuditLogs)
+        {
+            <MudNavLink Href="/AuditLogs" Match="NavLinkMatch.Prefix">AuditLogs</MudNavLink>
+        }
+    </MudNavGroup>
+</MudNavMenu>
+
+@code {
+    private bool _canAccessEmployees;
+    private bool _canAccessDepartments;
+    private bool _canAccessLeaveTypes;
+    private bool _canAccessLeaveBalances;
+    private bool _canAccessLeaveRequests;
+    private bool _canAccessLeaveApprovals;
+    private bool _canAccessAuditLogs;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var user = UserSession.CurrentUser;
+
+        _canAccessEmployees = await PageAccessService.CanAccessEmployeesAsync(user);
+        _canAccessDepartments = await PageAccessService.CanAccessDepartmentsAsync(user);
+        _canAccessLeaveTypes = await PageAccessService.CanAccessLeaveTypesAsync(user);
+        _canAccessLeaveBalances = await PageAccessService.CanAccessLeaveBalanceAsync(user);
+        _canAccessLeaveRequests = await PageAccessService.CanAccessLeaveRequestsAsync(user);
+        _canAccessLeaveApprovals = await PageAccessService.CanAccessLeaveApprovalsAsync(user);
+        _canAccessAuditLogs = await PageAccessService.CanAccessAuditLogsAsync(user);
+    }
+}

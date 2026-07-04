@@ -1,0 +1,34 @@
+using IK.Web.Database;
+using Microsoft.EntityFrameworkCore;
+
+namespace IK.Web.Services;
+
+public sealed class StaticLoginService(HumanResourcesDbContext dbContext)
+{
+    private static readonly StaticLoginUser[] StaticUsers =
+    [
+        new("user", "user123", "User", 1, 0),
+        new("admin", "admin123", "Admin", 1, 1)
+    ];
+
+    public async Task<StaticLoginAuthenticationResult> AuthenticateAsync(
+        string userName,
+        string password,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedUserName = userName.Trim();
+        var user = StaticUsers.FirstOrDefault(candidate =>
+            string.Equals(candidate.UserName, normalizedUserName, StringComparison.OrdinalIgnoreCase) &&
+            candidate.Password == password);
+
+        if (user is null)
+        {
+            return new StaticLoginAuthenticationResult(false, null, null);
+        }
+
+        var employee = await dbContext.Employees
+            .SingleOrDefaultAsync(item => item.EmployeeId == user.EmployeeId, cancellationToken);
+
+        return new StaticLoginAuthenticationResult(true, user, employee);
+    }
+}

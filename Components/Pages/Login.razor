@@ -1,0 +1,144 @@
+﻿@page "/"
+@page "/login"
+@using System.ComponentModel.DataAnnotations
+@inject NavigationManager NavigationManager
+@using IK.Web.Services
+@using IK.Web.Database
+@using IK.Web.Models
+@using Microsoft.EntityFrameworkCore
+@inject UserSession UserSession
+@inject StaticLoginService StaticLoginService
+@inject PageAccessService PageAccessService
+
+<PageTitle>Login</PageTitle>
+
+<h1>Login</h1>
+
+@if (FeedbackMessage is not null)
+{
+    <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+}
+
+<MudGrid>
+    <MudItem xs="12" sm="7" md="5">
+        <EditForm Model="@Form" OnValidSubmit="OnValidSubmit" OnInvalidSubmit="OnInvalidSubmit" FormName="LoginForm">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <MudCard>
+                <MudCardContent>
+                    <MudTextField T="string" @bind-Value="Form.UserName" Label="User name" />
+                    <MudTextField T="string" @bind-Value="Form.Password" Label="Password" InputType="InputType.Password" />
+                </MudCardContent>
+                <MudCardActions>
+                    <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Login">
+                        Login
+                    </MudButton>
+                    <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="ClearForm">
+                        Clear
+                    </MudButton>
+                </MudCardActions>
+            </MudCard>
+        </EditForm>
+    </MudItem>
+</MudGrid>
+
+@if (CanContinueToDashboard)
+{
+    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Class="mt-4" OnClick="@(() => NavigationManager.NavigateTo("/"))">
+        Continue to Dashboard @AuthenticatedUser!.DisplayName
+    </MudButton>
+}
+
+@code {
+    private LoginEntryForm Form { get; set; } = new();
+    private StaticLoginUser? AuthenticatedUser { get; set; }
+    private Severity FeedbackSeverity { get; set; } = Severity.Info;
+    private string? FeedbackMessage { get; set; }
+    private bool CanContinueToDashboard => PageAccessService.CanAccessAuthenticatedPages(AuthenticatedUser);
+
+    [Inject]
+    public HumanResourcesDbContext Database { get; set; } = null!;
+
+    [Inject]
+    public AuditLogService AuditLogService { get; set; } = null!;
+
+    private async Task OnValidSubmit(EditContext context)
+    {
+        var authentication = await StaticLoginService.AuthenticateAsync(Form.UserName, Form.Password);
+
+        if (!authentication.CredentialsMatched)
+        {
+            AuthenticatedUser = null;
+            UserSession.Logout();
+            SetFeedback(Severity.Error, "Invalid user name or password.");
+            return;
+        }
+
+        if (!authentication.Succeeded)
+        {
+            AuthenticatedUser = null;
+            UserSession.Logout();
+            var configuredUser = authentication.User!;
+            SetFeedback(
+                Severity.Error,
+                $"Static user '{configuredUser.UserName}' is configured with Employee ID {configuredUser.EmployeeId}, but no matching employee exists.");
+            return;
+        }
+
+        var user = authentication.User!;
+        var employee = authentication.Employee!;
+
+        AuthenticatedUser = user;
+        UserSession.Login(user, employee);
+        try
+        {
+            await AuditLogService.AppendAsync(AuditActionType.Login, nameof(Employee), employee.EmployeeId.ToString(), user.UserName, $"DisplayName={user.DisplayName}");
+            await Database.SaveChangesAsync();
+        }
+        catch { /* audit failure must not block login */ }
+        if (PageAccessService.CanAccessAuthenticatedPages(user, 0))
+        {
+            SetFeedback(Severity.Success, $"Logged in as {user.DisplayName}. Linked employee: {employee.FirstName} {employee.LastName} (ID {employee.EmployeeId}).");
+            await Task.Delay(1); // Wait for a moment to show the success message
+            NavigationManager.NavigateTo("/Dashboard", replace: true);
+            return;
+        }
+
+        SetFeedback(
+            Severity.Warning,
+            $"Logged in as {user.DisplayName}, but auth level {user.AuthLevel} does not grant access to authenticated pages.");
+    }
+
+    private void OnInvalidSubmit(EditContext context)
+    {
+        AuthenticatedUser = null;
+        UserSession.Logout();
+        SetFeedback(Severity.Error, "Please enter a user name and password.");
+    }
+
+    private void ClearForm()
+    {
+        Form = new LoginEntryForm();
+        AuthenticatedUser = null;
+        UserSession.Logout();
+        FeedbackMessage = null;
+    }
+
+    private void SetFeedback(Severity severity, string message)
+    {
+        FeedbackSeverity = severity;
+        FeedbackMessage = message;
+    }
+
+    private sealed class LoginEntryForm
+    {
+        [Required(ErrorMessage = "User name is required.")]
+        [MaxLength(120)]
+        public string UserName { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Password is required.")]
+        [MaxLength(256)]
+        public string Password { get; set; } = string.Empty;
+    }
+
+}

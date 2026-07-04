@@ -1,0 +1,418 @@
+@page "/LeaveRequests"
+@using System.ComponentModel.DataAnnotations
+@using IK.Web.Database
+@using IK.Web.Models
+@using IK.Web.Services
+@using Microsoft.EntityFrameworkCore
+@inject UserSession UserSession
+@inject NavigationManager NavigationManager
+@inject LeaveDayCalculator LeaveDayCalculator
+@inject PageAccessService PageAccessService
+
+<h3>Leave Requests</h3>
+
+<MudText Typo="Typo.body1" Class="mb-4">
+    Create requests through the leave request service so request status, approval rows, and audit logs stay in sync.
+</MudText>
+
+@if (FeedbackMessage is not null && !IsLeaveRequestDialogOpen)
+{
+    <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+}
+<MudDialog @bind-Visible="IsLeaveRequestDialogOpen" Options="LeaveRequestDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">@(IsEditing ? "Edit Leave Request" : "Create Leave Request")</MudText>
+    </TitleContent>
+    <DialogContent>
+        @if (FeedbackMessage is not null)
+        {
+            <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+        }
+        <EditForm Model="@Form" OnValidSubmit="OnValidSubmit" OnInvalidSubmit="OnInvalidSubmit" FormName="LeaveRequestsForm">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <MudSelect T="int" @bind-Value="Form.EmployeeId" Label="Employee">
+                @foreach (var emp in ExistingEmployees)
+                {
+                    <MudSelectItem T="int" Value="@emp.EmployeeId">
+                        @($"{emp.FirstName} {emp.LastName} (ID {emp.EmployeeId})")
+                    </MudSelectItem>
+                }
+            </MudSelect>
+            <MudSelect T="int" @bind-Value="Form.LeaveTypeId" Label="Leave Type">
+                @foreach (var type in ExistingLeaveTypes)
+                {
+                    <MudSelectItem T="int" Value="@type.LeaveTypeId">
+                        @type.Name
+                    </MudSelectItem>
+                }
+            </MudSelect>
+            <MudDateRangePicker @bind-DateRange="Form.RequestedRange" Label="Start and End Date" />
+            <MudTextField T="string" @bind-Value="Form.Reason" Label="Reason for Leave Request" Lines="3" />
+            @if (IsEditing)
+            {
+                <MudSelect T="LeaveRequestStatus" @bind-Value="Form.CurrentStatus" Label="Status">
+                    @foreach (var status in Enum.GetValues<LeaveRequestStatus>())
+                    {
+                        <MudSelectItem Value="@status">@status</MudSelectItem>
+                    }
+                </MudSelect>
+            }
+            <div class="d-flex justify-end gap-2 mt-4">
+                <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CloseLeaveRequestDialog">
+                    Cancel
+                </MudButton>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary">
+                    @(IsEditing ? "Update" : "Create Request")
+                </MudButton>
+            </div>
+        </EditForm>
+    </DialogContent>
+</MudDialog>
+
+<MudDivider Class="my-4" />
+
+<MudDialog @bind-Visible="IsSearchDialogOpen">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Search Leave Requests</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField T="int?" @bind-Value="SearchForm.RequestId" Label="Request ID" />
+        <MudTextField T="int?" @bind-Value="SearchForm.EmployeeId" Label="Employee ID" />
+        <MudTextField T="int?" @bind-Value="SearchForm.LeaveTypeId" Label="Leave Type ID" />
+        <MudSelect T="LeaveRequestStatus?" @bind-Value="SearchForm.Status" Label="Status" Clearable="true">
+            <MudSelectItem T="LeaveRequestStatus?" Value="@(null)">Any</MudSelectItem>
+            @foreach (var s in Enum.GetValues<LeaveRequestStatus>())
+            {
+                <MudSelectItem T="LeaveRequestStatus?" Value="@(s)">@s</MudSelectItem>
+            }
+        </MudSelect>
+        <MudDatePicker @bind-Date="SearchForm.StartDateFrom" Label="Start Date (from)" />
+        <MudDatePicker @bind-Date="SearchForm.StartDateTo" Label="Start Date (to)" />
+        <div class="d-flex justify-end gap-2 mt-4">
+            <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CloseSearchDialog">Cancel</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="PerformSearchAsync">Search</MudButton>
+        </div>
+    </DialogContent>
+</MudDialog>
+
+<MudTable Items="@RecentLeaveRequests" Dense="true" Hover="true">
+    <ToolBarContent>
+        <MudSpacer />
+        <MudIconButton class="mr-5" OnClick="OpenSearchDialog" Icon="@Icons.Material.Filled.Search" Color="Color.Primary"/>
+        <MudFab OnClick="OpenLeaveRequestDialog" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Size="Size.Small" />
+    </ToolBarContent>
+    <HeaderContent>
+        <MudTh>RequestId</MudTh>
+        <MudTh>EmployeeId</MudTh>
+        <MudTh>LeaveTypeId</MudTh>
+        <MudTh>StartDate</MudTh>
+        <MudTh>EndDate</MudTh>
+        <MudTh>RequestedDays</MudTh>
+        <MudTh>Reason</MudTh>
+        <MudTh>CurrentStatus</MudTh>
+        <MudTh>Actions</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="RequestId">@context.RequestId</MudTd>
+        <MudTd DataLabel="EmployeeId">@context.EmployeeId</MudTd>
+        <MudTd DataLabel="LeaveTypeId">@context.LeaveTypeId</MudTd>
+        <MudTd DataLabel="StartDate">@FormatDate(context.StartDate)</MudTd>
+        <MudTd DataLabel="EndDate">@FormatDate(context.EndDate)</MudTd>
+        <MudTd DataLabel="RequestedDays">@context.RequestedDays</MudTd>
+        <MudTd DataLabel="Reason">@context.Reason</MudTd>
+        <MudTd DataLabel="CurrentStatus">@context.CurrentStatus</MudTd>
+        <MudTd DataLabel="Actions">
+            <div class="d-flex gap-2">
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                            StartIcon="@Icons.Material.Filled.Edit"
+                            OnClick="@(() => EditLeaveRequestAsync(context.RequestId))">Edit</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error"
+                            StartIcon="@Icons.Material.Filled.Delete"
+                            OnClick="@(() => DeleteLeaveRequestAsync(context.RequestId))">Delete</MudButton>
+            </div>
+        </MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        <MudText>No leave requests saved yet.</MudText>
+    </NoRecordsContent>
+</MudTable>
+
+
+@code {
+    private bool IsEditing { get; set; }
+    private bool IsLeaveRequestDialogOpen { get; set; }
+    private bool IsSearchDialogOpen { get; set; }
+    private static readonly DialogOptions LeaveRequestDialogOptions = new()
+    {
+        BackdropClick = false,
+        CloseOnEscapeKey = false
+    };
+    private LeaveRequestEntryForm Form { get; set; } = new();
+    private LeaveRequestSearchForm SearchForm { get; set; } = new();
+    private List<LeaveRequest> RecentLeaveRequests { get; set; } = [];
+    private List<Employee> ExistingEmployees { get; set; } = [];
+    private List<LeaveType> ExistingLeaveTypes { get; set; } = [];
+
+    private Severity FeedbackSeverity { get; set; } = Severity.Info;
+    private string? FeedbackMessage { get; set; }
+
+    [Inject]
+    public HumanResourcesDbContext Database { get; set; } = null!;
+
+    [Inject]
+    public LeaveRequestService LeaveRequestService { get; set; } = null!;
+
+    [Inject]
+    public IDialogService DialogService { get; set; } = null!;
+
+    [Inject]
+    public AuditLogService AuditLogService { get; set; } = null!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await PageAccessService.CanAccessLeaveRequestsAsync(UserSession.CurrentUser))
+        {
+            NavigationManager.NavigateTo("/unauthorized", replace: true);
+            return;
+        }
+        Form = new LeaveRequestEntryForm();
+        await LoadDataAsync();
+    }
+
+    private async Task OnValidSubmit(EditContext context)
+    {
+        try
+        {
+            if (IsEditing && Form.RequestId is not null)
+            {
+                var request = await Database.LeaveRequests
+                    .FirstOrDefaultAsync(r => r.RequestId == Form.RequestId.Value);
+                if (request is null) { SetFeedback(Severity.Error, "Leave request was not found."); return; }
+
+                request.EmployeeId = Form.EmployeeId;
+                request.LeaveTypeId = Form.LeaveTypeId;
+                request.StartDate = Form.RequestedRange.Start;
+                request.EndDate = Form.RequestedRange.End;
+                request.Reason = Form.Reason;
+                request.CurrentStatus = Form.CurrentStatus;
+                if (Form.RequestedRange.Start is not null && Form.RequestedRange.End is not null)
+                {
+                    request.RequestedDays = LeaveDayCalculator.CalculateRequestedDays(
+                        DateOnly.FromDateTime(Form.RequestedRange.Start.Value),
+                        DateOnly.FromDateTime(Form.RequestedRange.End.Value));
+                }
+                request.UpdatedAt = DateTimeOffset.UtcNow;
+
+                await AuditLogService.AppendAsync(AuditActionType.LeaveRequestUpdated, nameof(LeaveRequest), request.RequestId.ToString(), ActorId(), $"Status={request.CurrentStatus}");
+                await Database.SaveChangesAsync();
+                SetFeedback(Severity.Success, $"Leave request {request.RequestId} was updated.");
+                Form = new LeaveRequestEntryForm();
+                IsEditing = false;
+                IsLeaveRequestDialogOpen = false;
+                await LoadDataAsync();
+            }
+            else
+            {
+                var request = await LeaveRequestService.CreateRequestAsync(
+                    Form.EmployeeId,
+                    Form.LeaveTypeId,
+                    Form.RequestedRange.Start!.Value,
+                    Form.RequestedRange.End!.Value,
+                    Form.Reason,
+                    ActorId());
+
+                SetFeedback(Severity.Success,
+                    $"Leave request {request.RequestId} was created and moved to manager review.");
+                Form = new LeaveRequestEntryForm();
+                IsLeaveRequestDialogOpen = false;
+                await LoadDataAsync();
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            SetFeedback(Severity.Error, ex.Message);
+        }
+        catch (DbUpdateException ex)
+        {
+            SetFeedback(Severity.Error, ex.GetBaseException().Message);
+        }
+    }
+
+    private void OnInvalidSubmit(EditContext context)
+    {
+        SetFeedback(Severity.Error, "Please correct the validation errors and submit again.");
+    }
+
+    private void OpenLeaveRequestDialog()
+    {
+        Form = new LeaveRequestEntryForm();
+        IsEditing = false;
+        FeedbackMessage = null;
+        IsLeaveRequestDialogOpen = true;
+    }
+
+    private void CloseLeaveRequestDialog()
+    {
+        Form = new LeaveRequestEntryForm();
+        IsEditing = false;
+        FeedbackMessage = null;
+        IsLeaveRequestDialogOpen = false;
+    }
+
+    private async Task EditLeaveRequestAsync(int requestId)
+    {
+        var request = await Database.LeaveRequests.AsNoTracking()
+            .FirstOrDefaultAsync(r => r.RequestId == requestId);
+        if (request is null) { SetFeedback(Severity.Error, "Leave request was not found."); return; }
+
+        Form = new LeaveRequestEntryForm
+        {
+            RequestId = request.RequestId,
+            EmployeeId = request.EmployeeId,
+            LeaveTypeId = request.LeaveTypeId,
+            RequestedRange = new DateRange(request.StartDate, request.EndDate),
+            Reason = request.Reason,
+            CurrentStatus = request.CurrentStatus
+        };
+        IsEditing = true;
+        FeedbackMessage = null;
+        IsLeaveRequestDialogOpen = true;
+    }
+
+    private async Task DeleteLeaveRequestAsync(int requestId)
+    {
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            "Confirm Delete",
+            "Are you sure you want to delete this leave request? This action cannot be undone.",
+            yesText: "Delete", cancelText: "Cancel");
+        if (confirmed != true) return;
+
+        try
+        {
+            var request = await Database.LeaveRequests.FirstOrDefaultAsync(r => r.RequestId == requestId);
+            if (request is null) { SetFeedback(Severity.Error, "Leave request was not found."); return; }
+
+            var hasApprovals = await Database.LeaveApprovals.AnyAsync(a => a.RequestId == requestId);
+            if (hasApprovals) { SetFeedback(Severity.Error, $"Cannot delete leave request {requestId} — it has approval records. Delete those first."); return; }
+
+            Database.LeaveRequests.Remove(request);
+            await AuditLogService.AppendAsync(AuditActionType.LeaveRequestDeleted, nameof(LeaveRequest), requestId.ToString(), ActorId(), null);
+            await Database.SaveChangesAsync();
+            SetFeedback(Severity.Success, $"Leave request {requestId} was deleted.");
+            await LoadDataAsync();
+        }
+        catch (DbUpdateException)
+        {
+            SetFeedback(Severity.Error, "Cannot delete this leave request — it is still referenced by other records.");
+        }
+    }
+
+    private async Task LoadDataAsync()
+    {
+        ExistingEmployees = await Database.Employees
+            .AsNoTracking()
+            .OrderBy(e => e.FirstName)
+            .ToListAsync();
+
+        ExistingLeaveTypes = await Database.LeaveTypes
+            .AsNoTracking()
+            .OrderBy(lt => lt.Name)
+            .ToListAsync();
+
+        RecentLeaveRequests = await Database.LeaveRequests
+            .AsNoTracking()
+            .OrderByDescending(request => request.CreatedAt)
+            .Take(25)
+            .ToListAsync();
+    }
+
+    private static string FormatDate(DateTime? value)
+    {
+        return value?.ToString("yyyy-MM-dd") ?? "-";
+    }
+
+    private void SetFeedback(Severity severity, string message)
+    {
+        FeedbackSeverity = severity;
+        FeedbackMessage = message;
+    }
+
+    private void OpenSearchDialog()
+    {
+        SearchForm = new LeaveRequestSearchForm();
+        IsSearchDialogOpen = true;
+    }
+
+    private void CloseSearchDialog()
+    {
+        IsSearchDialogOpen = false;
+    }
+
+    private async Task PerformSearchAsync()
+    {
+        var query = Database.LeaveRequests.AsNoTracking().AsQueryable();
+
+        if (SearchForm.RequestId.HasValue)
+            query = query.Where(r => r.RequestId == SearchForm.RequestId.Value);
+
+        if (SearchForm.EmployeeId.HasValue)
+            query = query.Where(r => r.EmployeeId == SearchForm.EmployeeId.Value);
+
+        if (SearchForm.LeaveTypeId.HasValue)
+            query = query.Where(r => r.LeaveTypeId == SearchForm.LeaveTypeId.Value);
+
+        if (SearchForm.Status.HasValue)
+            query = query.Where(r => r.CurrentStatus == SearchForm.Status.Value);
+
+        if (SearchForm.StartDateFrom.HasValue)
+            query = query.Where(r => r.StartDate >= SearchForm.StartDateFrom.Value);
+
+        if (SearchForm.StartDateTo.HasValue)
+            query = query.Where(r => r.StartDate <= SearchForm.StartDateTo.Value);
+
+        RecentLeaveRequests = await query.OrderByDescending(r => r.RequestId).Take(25).ToListAsync();
+        IsSearchDialogOpen = false;
+    }
+
+    private string ActorId() => UserSession.CurrentUser?.UserName ?? "System";
+
+    private sealed class LeaveRequestEntryForm : IValidatableObject
+    {
+        public int? RequestId { get; set; }
+
+        [Range(1, int.MaxValue, ErrorMessage = "Employee ID is required.")]
+        public int EmployeeId { get; set; }
+
+        [Range(1, int.MaxValue, ErrorMessage = "Leave type ID is required.")]
+        public int LeaveTypeId { get; set; }
+
+        public DateRange RequestedRange { get; set; } = new(null, null);
+
+        [Required(ErrorMessage = "Leave request reason is required.")]
+        [MaxLength(500)]
+        public string Reason { get; set; } = string.Empty;
+
+        public LeaveRequestStatus CurrentStatus { get; set; } = LeaveRequestStatus.ManagerReview;
+
+        public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+        {
+            if (RequestedRange.Start is null || RequestedRange.End is null)
+            {
+                yield return new ValidationResult(
+                    "Leave request start and end dates are required.",
+                    [nameof(RequestedRange)]);
+            }
+        }
+    }
+
+    private sealed class LeaveRequestSearchForm
+    {
+        public int? RequestId { get; set; }
+        public int? EmployeeId { get; set; }
+        public int? LeaveTypeId { get; set; }
+        public LeaveRequestStatus? Status { get; set; }
+        public DateTime? StartDateFrom { get; set; }
+        public DateTime? StartDateTo { get; set; }
+    }
+}

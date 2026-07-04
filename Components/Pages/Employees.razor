@@ -1,0 +1,489 @@
+@page "/Employees"
+@using System.ComponentModel.DataAnnotations
+@using IK.Web.Database
+@using IK.Web.Models
+@using Microsoft.EntityFrameworkCore
+@using IK.Web.Services
+@inject UserSession UserSession
+@inject NavigationManager NavigationManager
+@inject PageAccessService PageAccessService
+<h3>Employees</h3>
+
+<MudText Typo="Typo.body1" Class="mb-4">
+    Create an employee and assign them to a valid department. You can optionally select a manager from the existing employees.
+</MudText>
+
+@if (FeedbackMessage is not null && !IsEmployeeDialogOpen)
+{
+    <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+}
+<MudDialog @bind-Visible="IsEmployeeDialogOpen" Options="EmployeeDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">@(IsEditing ? "Edit Employee" : "Create Employee")</MudText>
+    </TitleContent>
+    <DialogContent>
+        @if (FeedbackMessage is not null)
+        {
+            <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+        }
+
+        <EditForm Model="@Form" OnValidSubmit="OnValidSubmit" OnInvalidSubmit="OnInvalidSubmit" FormName="EmployeesForm">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <MudTextField T="string" @bind-Value="Form.FirstName" Label="First Name"/>
+            <MudTextField T="string" @bind-Value="Form.LastName" Label="Last Name"/>
+            <MudTextField T="string" @bind-Value="Form.KktcKimlikNo" Label="KKTC Kimlik No"/>
+            <MudTextField T="string" @bind-Value="Form.SicilNo" Label="Sicil No"/>
+
+            <MudSelect T="int" @bind-Value="Form.DepartmentId" Label="Department">
+                @foreach (var dept in ExistingDepartments)
+                {
+                    <MudSelectItem T="int" Value="@dept.DepartmentId">
+                        @($"{dept.DepartmentName} (ID {dept.DepartmentId})")
+                    </MudSelectItem>
+                }
+            </MudSelect>
+
+            <MudSelect T="int?" @bind-Value="Form.ManagerId" Label="Manager" Clearable="true">
+                <MudSelectItem T="int?" Value="@(null)">None</MudSelectItem>
+                @foreach (var emp in ExistingEmployees.Where(e => e.EmployeeId != Form.EmployeeId))
+                {
+                    <MudSelectItem T="int?" Value="@(emp.EmployeeId)">
+                        @($"{emp.FirstName} {emp.LastName} (ID {emp.EmployeeId})")
+                    </MudSelectItem>
+                }
+            </MudSelect>
+
+            <MudDatePicker @bind-Date="Form.StartDate" Label="Start Date"/>
+            <MudSelect T="EmploymentStatus" @bind-Value="Form.Status" Label="Status">
+                    @foreach (var status in Enum.GetValues<EmploymentStatus>())
+                    {
+                    <MudSelectItem Value="@status">@status</MudSelectItem>
+                    }
+            </MudSelect>
+
+            <div class="d-flex justify-end gap-2 mt-4">
+                <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CloseEmployeeDialog">
+                    Cancel
+                </MudButton>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary">
+                    @(IsEditing ? "Update" : "Submit")
+                </MudButton>
+            </div>
+        </EditForm>
+    </DialogContent>
+</MudDialog>
+
+<MudDialog @bind-Visible="IsSearchDialogOpen">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Search Employees</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField T="int?" @bind-Value="SearchForm.EmployeeId" Label="Employee ID"/>
+        <MudTextField T="string" @bind-Value="SearchForm.FirstName" Label="First Name"/>
+        <MudTextField T="string" @bind-Value="SearchForm.LastName" Label="Last Name"/>
+        <MudTextField T="string" @bind-Value="SearchForm.SicilNo" Label="Sicil No"/>
+        <MudTextField T="string" @bind-Value="SearchForm.KktcKimlikNo" Label="Kimlik No"/>
+        <MudTextField T="int?" @bind-Value="SearchForm.DepartmentId" Label="Department ID"/>
+        <MudTextField T="int?" @bind-Value="SearchForm.ManagerId" Label="Manager ID"/>
+        <MudDatePicker @bind-Date="SearchForm.StartDate" Label="Start Date"/>
+        <MudSelect T="EmploymentStatus?" @bind-Value="SearchForm.Status" Label="Status" Clearable="true">
+            <MudSelectItem T="EmploymentStatus?" Value="@(null)">Any</MudSelectItem>
+            @foreach (var s in Enum.GetValues<EmploymentStatus>())
+            {
+                <MudSelectItem T="EmploymentStatus?" Value="@(s)">@s</MudSelectItem>
+            }
+        </MudSelect>
+        <div class="d-flex justify-end gap-2 mt-4">
+            <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CloseSearchDialog">
+                Cancel
+            </MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="PerformSearchAsync">
+                Search
+            </MudButton>
+        </div>
+    </DialogContent>
+</MudDialog>
+
+<MudDivider Class="my-4" />
+
+<MudTable Items="@RecentEmployees" Dense="true" Hover="true">
+    <ToolBarContent>
+        <MudSpacer />
+        <MudIconButton class="mr-5" OnClick="OpenSearchDialog" Icon="@Icons.Material.Filled.Search" Color="Color.Primary"/>
+        <MudFab OnClick="OpenEmployeeDialog" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Size="Size.Small" />
+    </ToolBarContent>
+    <HeaderContent>
+        <MudTh>EmployeeId</MudTh>
+        <MudTh>Sicil No</MudTh>
+        <MudTh>FirstName</MudTh>
+        <MudTh>LastName</MudTh>
+        <MudTh>KKTC Kimlik No</MudTh>
+        <MudTh>DepartmentId</MudTh>
+        <MudTh>ManagerId</MudTh>
+        <MudTh>Start Date</MudTh>
+        <MudTh>Status</MudTh>
+        <MudTh>Actions</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="EmployeeId">@context.EmployeeId</MudTd>
+        <MudTd DataLabel="Sicil No">@context.SicilNo</MudTd>
+        <MudTd DataLabel="FirstName">@context.FirstName</MudTd>
+        <MudTd DataLabel="LastName">@context.LastName</MudTd>
+        <MudTd DataLabel="KKTC Kimlik No">@context.KktcKimlikNo</MudTd>
+        <MudTd DataLabel="DepartmentId">@context.DepartmentId</MudTd>
+        <MudTd DataLabel="ManagerId">@context.ManagerId</MudTd>
+        <MudTd DataLabel="Start Date">@FormatStartDate(context.StartDate)</MudTd>
+        <MudTd DataLabel="Status">@context.Status</MudTd>
+        <MudTd DataLabel="Actions">
+            <div class="d-flex gap-2">
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                            StartIcon="@Icons.Material.Filled.Edit"
+                            OnClick="@(() => EditEmployeeAsync(context.EmployeeId))">Edit</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error"
+                            StartIcon="@Icons.Material.Filled.Delete"
+                            OnClick="@(() => DeleteEmployeeAsync(context.EmployeeId))">Delete</MudButton>
+            </div>
+        </MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        <MudText>No employees saved yet.</MudText>
+    </NoRecordsContent>
+</MudTable>
+
+@code
+{
+    private bool IsSearchDialogOpen { get; set; }
+    private bool IsEmployeeDialogOpen { get; set; }
+    private static readonly DialogOptions EmployeeDialogOptions = new()
+    {
+        BackdropClick = false,
+        CloseOnEscapeKey = false
+    };
+    
+    private EmployeeEntryForm Form { get; set; } = new();
+    private EmployeeSearchForm SearchForm { get; set; } = new();
+    
+    private bool IsEditing { get; set; }
+    private List<Employee> RecentEmployees { get; set; } = [];
+    private List<Employee> ExistingEmployees { get; set; } = [];
+    private List<Department> ExistingDepartments { get; set; } = [];
+    
+    private Severity FeedbackSeverity { get; set; } = Severity.Info;
+    private string? FeedbackMessage { get; set; }
+
+    [Inject]
+    public HumanResourcesDbContext Database { get; set; } = null!;
+
+    [Inject]
+    public IDialogService DialogService { get; set; } = null!;
+
+    [Inject]
+    public AuditLogService AuditLogService { get; set; } = null!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var canAccess = await PageAccessService.CanAccessEmployeesAsync(UserSession.CurrentUser);
+
+        if (!canAccess)
+        {
+            NavigationManager.NavigateTo("/unauthorized", replace: true);
+            return;
+        }
+
+        if (UserSession.CurrentUser is null)
+        {
+            SetFeedback(Severity.Info, "Bootstrap mode is active. If no department exists yet, create one first, then create the first employee for the authorized admin user.");
+        }
+
+        Form = new EmployeeEntryForm();
+        await LoadDataAsync();
+    }
+
+    private async Task OnValidSubmit(EditContext context)
+    {
+        try
+        {
+            if (IsEditing && Form.EmployeeId is not null)
+            {
+                var employee = await Database.Employees
+                    .FirstOrDefaultAsync(e => e.EmployeeId == Form.EmployeeId.Value);
+
+                if (employee is null)
+                {
+                    SetFeedback(Severity.Error, "Employee was not found.");
+                    return;
+                }
+                employee.FirstName = Form.FirstName.Trim();
+                employee.LastName = Form.LastName.Trim();
+                employee.KktcKimlikNo = Form.KktcKimlikNo.Trim();
+                employee.SicilNo = Form.SicilNo.Trim();
+                employee.DepartmentId = Form.DepartmentId;
+                employee.ManagerId = Form.ManagerId;
+                employee.StartDate = Form.StartDate;
+                employee.Status = Form.Status;
+
+                await AuditLogService.AppendAsync(AuditActionType.EmployeeUpdated, nameof(Employee), employee.EmployeeId.ToString(), ActorId(), $"Name={employee.FirstName} {employee.LastName}");
+                await Database.SaveChangesAsync();
+                SetFeedback(Severity.Success, $"Employee {employee.FirstName} {employee.LastName} (ID: {employee.EmployeeId}) was updated successfully.");
+            }
+            else
+            {
+                var employee = new Employee
+                {
+                    FirstName = Form.FirstName.Trim(),
+                    LastName = Form.LastName.Trim(),
+                    KktcKimlikNo = Form.KktcKimlikNo.Trim(),
+                    SicilNo = Form.SicilNo.Trim(),
+                    DepartmentId = Form.DepartmentId,
+                    ManagerId = Form.ManagerId,
+                    StartDate = Form.StartDate,
+                    Status = Form.Status
+                };
+
+                Database.Employees.Add(employee);
+                await Database.SaveChangesAsync();
+                await AuditLogService.AppendAsync(AuditActionType.EmployeeCreated, nameof(Employee), employee.EmployeeId.ToString(), ActorId(), $"Name={employee.FirstName} {employee.LastName}");
+                await Database.SaveChangesAsync();
+                SetFeedback(Severity.Success, $"Employee {employee.FirstName} {employee.LastName} (ID: {employee.EmployeeId}) was saved successfully.");
+            }
+
+            Form = new EmployeeEntryForm();
+            IsEditing = false;
+            IsEmployeeDialogOpen = false;
+            await LoadDataAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            if (ex.InnerException is Microsoft.Data.SqlClient.SqlException sqlEx && (sqlEx.Number == 2601 || sqlEx.Number == 2627))
+            {
+                SetFeedback(Severity.Error, "An employee with this Kimlik No or Sicil No already exists.");
+            }
+            else
+            {
+                SetFeedback(Severity.Error, ex.GetBaseException().Message);
+            }
+        }
+    }
+
+    private void OnInvalidSubmit(EditContext context)
+    {
+        SetFeedback(Severity.Error, "Please correct the validation errors and submit again.");
+    }
+
+    private void OpenEmployeeDialog()
+    {
+        Form = new EmployeeEntryForm();
+        IsEditing = false;
+        FeedbackMessage = null;
+        IsEmployeeDialogOpen = true;
+    }
+
+    private void CloseEmployeeDialog()
+    {
+        Form = new EmployeeEntryForm();
+        IsEditing = false;
+        FeedbackMessage = null;
+        IsEmployeeDialogOpen = false;
+    }
+
+    private async Task EditEmployeeAsync(int employeeId)
+    {
+        var employee = await Database.Employees
+            .AsNoTracking()
+            .FirstOrDefaultAsync(e => e.EmployeeId == employeeId);
+
+        if (employee is null)
+        {
+            SetFeedback(Severity.Error, "Employee was not found.");
+            return;
+        }
+
+        Form = new EmployeeEntryForm
+        {
+            EmployeeId = employee.EmployeeId,
+            FirstName = employee.FirstName,
+            LastName = employee.LastName,
+            KktcKimlikNo = employee.KktcKimlikNo,
+            SicilNo = employee.SicilNo,
+            DepartmentId = employee.DepartmentId,
+            ManagerId = employee.ManagerId,
+            StartDate = employee.StartDate,
+            Status = employee.Status
+        };
+
+        IsEditing = true;
+        FeedbackMessage = null;
+        IsEmployeeDialogOpen = true;
+    }
+
+    private async Task DeleteEmployeeAsync(int employeeId)
+    {
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            "Confirm Delete",
+            "Are you sure you want to delete this employee? This action cannot be undone.",
+            yesText: "Delete", cancelText: "Cancel");
+        if (confirmed != true) return;
+
+        try
+        {
+            var employee = await Database.Employees
+                .FirstOrDefaultAsync(e => e.EmployeeId == employeeId);
+
+            if (employee is null) { SetFeedback(Severity.Error, "Employee was not found."); return; }
+
+            var hasRequests = await Database.LeaveRequests.AnyAsync(r => r.EmployeeId == employeeId);
+            if (hasRequests) { SetFeedback(Severity.Error, $"Cannot delete {employee.FirstName} {employee.LastName} — they have leave requests. Delete those first."); return; }
+
+            var hasBalances = await Database.LeaveBalances.AnyAsync(b => b.EmployeeId == employeeId);
+            if (hasBalances) { SetFeedback(Severity.Error, $"Cannot delete {employee.FirstName} {employee.LastName} — they have leave balances. Delete those first."); return; }
+
+            var hasApprovals = await Database.LeaveApprovals.AnyAsync(a => a.ApproverEmployeeId == employeeId);
+            if (hasApprovals) { SetFeedback(Severity.Error, $"Cannot delete {employee.FirstName} {employee.LastName} — they are linked to leave approvals. Remove those first."); return; }
+
+            Database.Employees.Remove(employee);
+            await AuditLogService.AppendAsync(AuditActionType.EmployeeDeleted, nameof(Employee), employeeId.ToString(), ActorId(), $"Name={employee.FirstName} {employee.LastName}");
+
+            await Database.SaveChangesAsync();
+            if (Form.EmployeeId == employeeId)
+            {
+                Form = new EmployeeEntryForm();
+                IsEditing = false;
+                IsEmployeeDialogOpen = false;
+            }
+
+            SetFeedback(Severity.Success, $"Employee {employee.FirstName} {employee.LastName} was deleted successfully.");
+            await LoadDataAsync();
+        }
+        catch (DbUpdateException)
+        {
+            SetFeedback(Severity.Error, "Cannot delete this employee — they are still referenced by other records.");
+        }
+    }
+
+    private void OpenSearchDialog()
+    {
+        SearchForm = new EmployeeSearchForm(); 
+        IsSearchDialogOpen = true;
+    }
+
+    private void CloseSearchDialog()
+    {
+        IsSearchDialogOpen = false;
+    }
+
+    private async Task PerformSearchAsync()
+    {
+        var query = Database.Employees.AsNoTracking().AsQueryable();
+        
+        if(SearchForm.EmployeeId.HasValue)
+        query = query.Where(e => e.EmployeeId == SearchForm.EmployeeId.Value);
+        
+        if (!string.IsNullOrWhiteSpace(SearchForm.FirstName))
+            query = query.Where(e => e.FirstName.Contains(SearchForm.FirstName));
+
+        if (!string.IsNullOrWhiteSpace(SearchForm.LastName))
+            query = query.Where(e => e.LastName.Contains(SearchForm.LastName));
+        
+        if (!string.IsNullOrWhiteSpace(SearchForm.KktcKimlikNo))
+            query = query.Where(e => e.KktcKimlikNo.Contains(SearchForm.KktcKimlikNo));
+
+        if (!string.IsNullOrWhiteSpace(SearchForm.SicilNo))
+            query = query.Where(e => e.SicilNo.Contains(SearchForm.SicilNo));
+        
+        if(SearchForm.ManagerId.HasValue)
+            query = query.Where(e => e.ManagerId == SearchForm.ManagerId.Value);
+        
+        if(SearchForm.DepartmentId.HasValue)
+            query = query.Where(e => e.DepartmentId == SearchForm.DepartmentId.Value);
+        
+        if(SearchForm.Status.HasValue)
+            query = query.Where(e => e.Status == SearchForm.Status.Value);
+        
+        if(SearchForm.StartDate.HasValue)
+            query = query.Where(e => e.StartDate >= SearchForm.StartDate.Value);
+        
+
+        RecentEmployees = await query
+            .OrderByDescending(e => e.EmployeeId)
+            .Take(25)
+            .ToListAsync();
+
+        IsSearchDialogOpen = false;
+    }
+
+    private async Task LoadDataAsync()
+    {
+        ExistingDepartments = await Database.Departments
+            .AsNoTracking()
+            .OrderBy(d => d.DepartmentName)
+            .ToListAsync();
+
+        ExistingEmployees = await Database.Employees
+            .AsNoTracking()
+            .OrderBy(e => e.FirstName)
+            .ToListAsync();
+
+        RecentEmployees = await Database.Employees
+            .AsNoTracking()
+            .OrderByDescending(employee => employee.EmployeeId)
+            .Take(25)
+            .ToListAsync();
+    }
+
+    private void SetFeedback(Severity severity, string message)
+    {
+        FeedbackSeverity = severity;
+        FeedbackMessage = message;
+    }
+
+    private static string FormatStartDate(DateTime? startDate)
+    {
+        return startDate?.ToString("yyyy-MM-dd") ?? "-";
+    }
+
+    private string ActorId() => UserSession.CurrentUser?.UserName ?? "System";
+
+    private sealed class EmployeeEntryForm
+    {
+        public int? EmployeeId { get; set; }
+        
+        [Required]
+        [MaxLength(80)]
+        public string FirstName { get; set; } = string.Empty;
+
+        [Required]
+        [MaxLength(80)]
+        public string LastName { get; set; } = string.Empty;
+
+        [Required]
+        [StringLength(10, MinimumLength = 10, ErrorMessage = "KKTC Kimlik No must be exactly 10 digits.")]
+        public string KktcKimlikNo { get; set; } = string.Empty;
+
+        [Required]
+        [MaxLength(30)]
+        public string SicilNo { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Department is required.")]
+        public int DepartmentId { get; set; }
+
+        public int? ManagerId { get; set; }
+
+        public DateTime? StartDate { get; set; }
+
+        public EmploymentStatus Status { get; set; } = EmploymentStatus.Active;
+    }
+
+    private sealed class EmployeeSearchForm
+    {
+        public int? EmployeeId { get; set; }
+        public string? FirstName { get; set; }
+        public string? LastName { get; set; }
+        public string? KktcKimlikNo { get; set; }
+        public string? SicilNo { get; set; }
+        public int? DepartmentId { get; set; }
+        public int? ManagerId { get; set; }
+        public DateTime? StartDate { get; set; }
+        public EmploymentStatus? Status { get; set; }
+    }
+}

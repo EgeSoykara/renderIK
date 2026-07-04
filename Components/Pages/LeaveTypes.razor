@@ -1,0 +1,338 @@
+@page "/LeaveTypes"
+@using System.ComponentModel.DataAnnotations
+@using IK.Web.Database
+@using IK.Web.Models
+@using IK.Web.Services
+@using Microsoft.EntityFrameworkCore
+@inject UserSession UserSession
+@inject NavigationManager NavigationManager
+@inject PageAccessService PageAccessService
+
+<h3>Leave Types</h3>
+
+<MudText Typo="Typo.body1" Class="mb-4">
+    Create a leave type with the MSSQL model fields: AnnualQuota, CarryOverRule, and MaxAccrualDays.
+</MudText>
+
+@if (FeedbackMessage is not null && !IsLeaveTypeDialogOpen)
+{
+    <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+}
+<MudDialog @bind-Visible="IsLeaveTypeDialogOpen" Options="LeaveTypeDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">@(IsEditing ? "Edit Leave Type" : "Create Leave Type")</MudText>
+    </TitleContent>
+    <DialogContent>
+        @if (FeedbackMessage is not null)
+        {
+            <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+        }
+        <EditForm Model="@Form" OnValidSubmit="OnValidSubmit" OnInvalidSubmit="OnInvalidSubmit" FormName="LeaveTypesForm">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <MudTextField T="string" @bind-Value="Form.Name" Label="Name" />
+            <MudNumericField T="decimal" @bind-Value="Form.AnnualQuota" Label="Annual Quota" Min="0" />
+            <MudCheckBox @bind-Value="Form.CarryOverRule" Label="Carry Over Rule"></MudCheckBox>
+            <MudNumericField T="decimal" @bind-Value="Form.MaxAccrualDays" Label="Max Accrual Days" Min="0.01m" />
+            <div class="d-flex justify-end gap-2 mt-4">
+                <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CloseLeaveTypeDialog">
+                    Cancel
+                </MudButton>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary">
+                    @(IsEditing ? "Update" : "Submit")
+                </MudButton>
+            </div>
+        </EditForm>
+    </DialogContent>
+</MudDialog>
+
+<MudDivider Class="my-4" />
+
+<MudDialog @bind-Visible="IsSearchDialogOpen">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Search Leave Types</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField T="int?" @bind-Value="SearchForm.LeaveTypeId" Label="Leave Type ID" />
+        <MudTextField T="string" @bind-Value="SearchForm.Name" Label="Name (contains)" />
+        <MudSelect T="bool?" @bind-Value="SearchForm.CarryOverRule" Label="Carry Over Rule" Clearable="true">
+            <MudSelectItem T="bool?" Value="@(null)">Any</MudSelectItem>
+            <MudSelectItem T="bool?" Value="@(true)">Yes</MudSelectItem>
+            <MudSelectItem T="bool?" Value="@(false)">No</MudSelectItem>
+        </MudSelect>
+        <div class="d-flex justify-end gap-2 mt-4">
+            <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CloseSearchDialog">Cancel</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="PerformSearchAsync">Search</MudButton>
+        </div>
+    </DialogContent>
+</MudDialog>
+
+<MudTable Items="@RecentLeaveTypes" Dense="true" Hover="true">
+    <ToolBarContent>
+        <MudSpacer />
+        <MudIconButton class="mr-5" OnClick="OpenSearchDialog" Icon="@Icons.Material.Filled.Search" Color="Color.Primary"/>
+        <MudFab OnClick="OpenLeaveTypeDialog" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Size="Size.Small" />
+    </ToolBarContent>
+    <HeaderContent>
+        <MudTh>LeaveTypeId</MudTh>
+        <MudTh>Name</MudTh>
+        <MudTh>AnnualQuota</MudTh>
+        <MudTh>CarryOverRule</MudTh>
+        <MudTh>MaxAccrualDays</MudTh>
+        <MudTh>Actions</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="LeaveTypeId">@context.LeaveTypeId</MudTd>
+        <MudTd DataLabel="Name">@context.Name</MudTd>
+        <MudTd DataLabel="AnnualQuota">@context.AnnualQuota</MudTd>
+        <MudTd DataLabel="CarryOverRule">@context.CarryOverRule</MudTd>
+        <MudTd DataLabel="MaxAccrualDays">@context.MaxAccrualDays</MudTd>
+        <MudTd DataLabel="Actions">
+            <div class="d-flex gap-2">
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                            StartIcon="@Icons.Material.Filled.Edit"
+                            OnClick="@(() => EditLeaveTypeAsync(context.LeaveTypeId))">Edit</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error"
+                            StartIcon="@Icons.Material.Filled.Delete"
+                            OnClick="@(() => DeleteLeaveTypeAsync(context.LeaveTypeId))">Delete</MudButton>
+            </div>
+        </MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        <MudText>No leave types saved yet.</MudText>
+    </NoRecordsContent>
+</MudTable>
+
+@code {
+    private bool IsEditing { get; set; }
+    private bool IsLeaveTypeDialogOpen { get; set; }
+    private bool IsSearchDialogOpen { get; set; }
+    private static readonly DialogOptions LeaveTypeDialogOptions = new()
+    {
+        BackdropClick = false,
+        CloseOnEscapeKey = false
+    };
+    private LeaveTypeEntryForm Form { get; set; } = new();
+    private LeaveTypeSearchForm SearchForm { get; set; } = new();
+    private List<LeaveType> RecentLeaveTypes { get; set; } = [];
+    private Severity FeedbackSeverity { get; set; } = Severity.Info;
+    private string? FeedbackMessage { get; set; }
+
+    [Inject]
+    public HumanResourcesDbContext Database { get; set; } = null!;
+
+    [Inject]
+    public IDialogService DialogService { get; set; } = null!;
+
+    [Inject]
+    public AuditLogService AuditLogService { get; set; } = null!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await PageAccessService.CanAccessLeaveTypesAsync(UserSession.CurrentUser))
+        {
+            NavigationManager.NavigateTo("/unauthorized", replace: true);
+            return;
+        }
+        Form = LeaveTypeEntryForm.CreateDefault();
+        await LoadLeaveTypesAsync();
+    }
+
+    private async Task OnValidSubmit(EditContext context)
+    {
+        try
+        {
+            if (IsEditing && Form.LeaveTypeId is not null)
+            {
+                var leaveType = await Database.LeaveTypes
+                    .FirstOrDefaultAsync(lt => lt.LeaveTypeId == Form.LeaveTypeId.Value);
+                if (leaveType is null) { SetFeedback(Severity.Error, "Leave type was not found."); return; }
+
+                var nameTaken = await Database.LeaveTypes
+                    .AnyAsync(lt => lt.Name.ToLower() == Form.Name.Trim().ToLower() && lt.LeaveTypeId != Form.LeaveTypeId.Value);
+                if (nameTaken) { SetFeedback(Severity.Error, "A leave type with this name already exists."); return; }
+
+                leaveType.Name = Form.Name.Trim();
+                leaveType.AnnualQuota = Form.AnnualQuota;
+                leaveType.CarryOverRule = Form.CarryOverRule;
+                leaveType.MaxAccrualDays = Form.MaxAccrualDays;
+
+                await AuditLogService.AppendAsync(AuditActionType.LeaveTypeUpdated, nameof(LeaveType), leaveType.LeaveTypeId.ToString(), ActorId(), $"Name={leaveType.Name}");
+                await Database.SaveChangesAsync();
+                SetFeedback(Severity.Success, $"Leave type '{leaveType.Name}' (ID {leaveType.LeaveTypeId}) was updated.");
+            }
+            else
+            {
+                var nameTaken = await Database.LeaveTypes
+                    .AnyAsync(lt => lt.Name.ToLower() == Form.Name.Trim().ToLower());
+                if (nameTaken) { SetFeedback(Severity.Error, "A leave type with this name already exists."); return; }
+
+                var leaveType = new LeaveType
+                {
+                    Name = Form.Name.Trim(),
+                    AnnualQuota = Form.AnnualQuota,
+                    CarryOverRule = Form.CarryOverRule,
+                    MaxAccrualDays = Form.MaxAccrualDays
+                };
+                Database.LeaveTypes.Add(leaveType);
+                await Database.SaveChangesAsync();
+                await AuditLogService.AppendAsync(AuditActionType.LeaveTypeCreated, nameof(LeaveType), leaveType.LeaveTypeId.ToString(), ActorId(), $"Name={leaveType.Name}");
+                await Database.SaveChangesAsync();
+                SetFeedback(Severity.Success, $"Leave type '{leaveType.Name}' (ID {leaveType.LeaveTypeId}) was saved.");
+            }
+
+            Form = LeaveTypeEntryForm.CreateDefault();
+            IsEditing = false;
+            IsLeaveTypeDialogOpen = false;
+            await LoadLeaveTypesAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            if (ex.InnerException is Microsoft.Data.SqlClient.SqlException sqlEx && sqlEx.Number == 2601)
+                SetFeedback(Severity.Error, "A Leave Type with this name already exists.");
+            else
+                SetFeedback(Severity.Error, ex.GetBaseException().Message);
+        }
+    }
+
+    private void OnInvalidSubmit(EditContext context)
+    {
+        SetFeedback(Severity.Error, "Please correct the validation errors and submit again.");
+    }
+
+    private void OpenLeaveTypeDialog()
+    {
+        Form = LeaveTypeEntryForm.CreateDefault();
+        IsEditing = false;
+        FeedbackMessage = null;
+        IsLeaveTypeDialogOpen = true;
+    }
+
+    private void CloseLeaveTypeDialog()
+    {
+        Form = LeaveTypeEntryForm.CreateDefault();
+        IsEditing = false;
+        FeedbackMessage = null;
+        IsLeaveTypeDialogOpen = false;
+    }
+
+    private async Task EditLeaveTypeAsync(int leaveTypeId)
+    {
+        var leaveType = await Database.LeaveTypes.AsNoTracking()
+            .FirstOrDefaultAsync(lt => lt.LeaveTypeId == leaveTypeId);
+        if (leaveType is null) { SetFeedback(Severity.Error, "Leave type was not found."); return; }
+
+        Form = new LeaveTypeEntryForm
+        {
+            LeaveTypeId = leaveType.LeaveTypeId,
+            Name = leaveType.Name,
+            AnnualQuota = leaveType.AnnualQuota,
+            CarryOverRule = leaveType.CarryOverRule,
+            MaxAccrualDays = leaveType.MaxAccrualDays
+        };
+        IsEditing = true;
+        FeedbackMessage = null;
+        IsLeaveTypeDialogOpen = true;
+    }
+
+    private async Task DeleteLeaveTypeAsync(int leaveTypeId)
+    {
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            "Confirm Delete",
+            "Are you sure you want to delete this leave type? This action cannot be undone.",
+            yesText: "Delete", cancelText: "Cancel");
+        if (confirmed != true) return;
+
+        try
+        {
+            var leaveType = await Database.LeaveTypes.FirstOrDefaultAsync(lt => lt.LeaveTypeId == leaveTypeId);
+            if (leaveType is null) { SetFeedback(Severity.Error, "Leave type was not found."); return; }
+
+            var hasBalances = await Database.LeaveBalances.AnyAsync(b => b.LeaveTypeId == leaveTypeId);
+            if (hasBalances) { SetFeedback(Severity.Error, $"Cannot delete '{leaveType.Name}' — it has leave balances linked to it. Remove those first."); return; }
+
+            var hasRequests = await Database.LeaveRequests.AnyAsync(r => r.LeaveTypeId == leaveTypeId);
+            if (hasRequests) { SetFeedback(Severity.Error, $"Cannot delete '{leaveType.Name}' — it has leave requests linked to it. Remove those first."); return; }
+
+            Database.LeaveTypes.Remove(leaveType);
+            await AuditLogService.AppendAsync(AuditActionType.LeaveTypeDeleted, nameof(LeaveType), leaveTypeId.ToString(), ActorId(), $"Name={leaveType.Name}");
+            await Database.SaveChangesAsync();
+            SetFeedback(Severity.Success, $"Leave type '{leaveType.Name}' was deleted.");
+            await LoadLeaveTypesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            SetFeedback(Severity.Error, "Cannot delete this leave type — it is still referenced by other records.");
+        }
+    }
+
+    private async Task LoadLeaveTypesAsync()
+    {
+        RecentLeaveTypes = await Database.LeaveTypes
+            .AsNoTracking()
+            .OrderByDescending(lt => lt.LeaveTypeId)
+            .ToListAsync();
+    }
+
+    private void SetFeedback(Severity severity, string message)
+    {
+        FeedbackSeverity = severity;
+        FeedbackMessage = message;
+    }
+
+    private void OpenSearchDialog()
+    {
+        SearchForm = new LeaveTypeSearchForm();
+        IsSearchDialogOpen = true;
+    }
+
+    private void CloseSearchDialog()
+    {
+        IsSearchDialogOpen = false;
+    }
+
+    private async Task PerformSearchAsync()
+    {
+        var query = Database.LeaveTypes.AsNoTracking().AsQueryable();
+
+        if (SearchForm.LeaveTypeId.HasValue)
+            query = query.Where(lt => lt.LeaveTypeId == SearchForm.LeaveTypeId.Value);
+
+        if (!string.IsNullOrWhiteSpace(SearchForm.Name))
+            query = query.Where(lt => lt.Name.Contains(SearchForm.Name));
+
+        if (SearchForm.CarryOverRule.HasValue)
+            query = query.Where(lt => lt.CarryOverRule == SearchForm.CarryOverRule.Value);
+
+        RecentLeaveTypes = await query.OrderByDescending(lt => lt.LeaveTypeId).Take(25).ToListAsync();
+        IsSearchDialogOpen = false;
+    }
+
+    private string ActorId() => UserSession.CurrentUser?.UserName ?? "System";
+
+    private sealed class LeaveTypeEntryForm
+    {
+        public int? LeaveTypeId { get; set; }
+
+        [Required(ErrorMessage = "Name is required.")]
+        [MaxLength(80)]
+        public string Name { get; set; } = string.Empty;
+
+        [Range(0d, double.MaxValue, ErrorMessage = "Annual quota cannot be negative.")]
+        public decimal AnnualQuota { get; set; }
+
+        public bool CarryOverRule { get; set; } = true;
+
+        [Range(0.01d, double.MaxValue,  ErrorMessage = "Max accrual days must be greater than zero.")]
+        public decimal MaxAccrualDays { get; set; } = 30m;
+
+        public static LeaveTypeEntryForm CreateDefault() => new LeaveTypeEntryForm();
+    }
+
+    private sealed class LeaveTypeSearchForm
+    {
+        public int? LeaveTypeId { get; set; }
+        public string? Name { get; set; }
+        public bool? CarryOverRule { get; set; }
+    }
+}

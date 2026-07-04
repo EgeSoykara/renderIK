@@ -1,0 +1,398 @@
+@page "/LeaveBalances"
+@using System.ComponentModel.DataAnnotations
+@using IK.Web.Database
+@using IK.Web.Models
+@using IK.Web.Services
+@using Microsoft.EntityFrameworkCore
+@inject UserSession UserSession
+@inject NavigationManager NavigationManager
+@inject PageAccessService PageAccessService
+
+<h3>Leave Balances</h3>
+
+<MudText Typo="Typo.body1" Class="mb-4">
+    Renew balances through the leave balance service so AnnualQuota, CarryOverRule, warnings, remaining days, and audit logs stay in sync. EntitledDays is taken from the selected leave type's AnnualQuota.
+</MudText>
+
+@if (FeedbackMessage is not null && !IsLeaveBalanceDialogOpen)
+{
+    <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+}
+<MudDialog @bind-Visible="IsLeaveBalanceDialogOpen" Options="LeaveBalanceDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">@(IsEditing ? "Edit Leave Balance" : "Renew Leave Balance")</MudText>
+    </TitleContent>
+    <DialogContent>
+        @if (FeedbackMessage is not null)
+        {
+            <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+        }
+        <EditForm Model="@Form" OnValidSubmit="OnValidSubmit" OnInvalidSubmit="OnInvalidSubmit" FormName="LeaveBalancesForm">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <MudSelect T="int" @bind-Value="Form.EmployeeId" Label="Employee">
+                @foreach (var emp in ExistingEmployees)
+                {
+                    <MudSelectItem T="int" Value="@emp.EmployeeId">
+                        @($"{emp.FirstName} {emp.LastName} (ID {emp.EmployeeId})")
+                    </MudSelectItem>
+                }
+            </MudSelect>
+            <MudSelect T="int" @bind-Value="Form.LeaveTypeId" Label="Leave Type">
+                @foreach (var type in ExistingLeaveTypes)
+                {
+                    <MudSelectItem T="int" Value="@type.LeaveTypeId">
+                        @type.Name
+                    </MudSelectItem>
+                }
+            </MudSelect>
+            <MudNumericField T="int" @bind-Value="Form.Year" Label="Year" />
+            @if (IsEditing)
+            {
+                <MudNumericField T="decimal" @bind-Value="Form.EntitledDays" Label="Entitled Days" Min="0" />
+                <MudNumericField T="decimal" @bind-Value="Form.CarryOverDays" Label="Carry Over Days" Min="0" />
+            }
+            @if (ShowOverLimitConfirmation)
+            {
+                <MudCheckBox T="bool"
+                             @bind-Value="Form.ConfirmedOverLimit"
+                             Label="I confirm the carry-over warning when projected days exceed the warning limit." />
+            }
+            <div class="d-flex justify-end gap-2 mt-4">
+                <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CloseLeaveBalanceDialog">
+                    Cancel
+                </MudButton>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary">
+                    @(IsEditing ? "Update" : "Renew Balance")
+                </MudButton>
+            </div>
+        </EditForm>
+    </DialogContent>
+</MudDialog>
+
+<MudDivider Class="my-4" />
+
+<MudDialog @bind-Visible="IsSearchDialogOpen">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Search Leave Balances</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField T="int?" @bind-Value="SearchForm.BalanceId" Label="Balance ID" />
+        <MudTextField T="int?" @bind-Value="SearchForm.EmployeeId" Label="Employee ID" />
+        <MudTextField T="int?" @bind-Value="SearchForm.LeaveTypeId" Label="Leave Type ID" />
+        <MudTextField T="int?" @bind-Value="SearchForm.Year" Label="Year" />
+        <div class="d-flex justify-end gap-2 mt-4">
+            <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CloseSearchDialog">Cancel</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="PerformSearchAsync">Search</MudButton>
+        </div>
+    </DialogContent>
+</MudDialog>
+
+<MudTable Items="@RecentLeaveBalances" Dense="true" Hover="true">
+    <ToolBarContent>
+        <MudSpacer />
+        <MudIconButton class="mr-5" OnClick="OpenSearchDialog" Icon="@Icons.Material.Filled.Search" Color="Color.Primary"/>
+        <MudFab OnClick="OpenLeaveBalanceDialog" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Size="Size.Small" />
+    </ToolBarContent>
+    <HeaderContent>
+        <MudTh>BalanceId</MudTh>
+        <MudTh>EmployeeId</MudTh>
+        <MudTh>LeaveTypeId</MudTh>
+        <MudTh>Year</MudTh>
+        <MudTh>EntitledDays</MudTh>
+        <MudTh>CarryOverDays</MudTh>
+        <MudTh>UsedDays</MudTh>
+        <MudTh>RemainingDays</MudTh>
+        <MudTh>Actions</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="BalanceId">@context.BalanceId</MudTd>
+        <MudTd DataLabel="EmployeeId">@context.EmployeeId</MudTd>
+        <MudTd DataLabel="LeaveTypeId">@context.LeaveTypeId</MudTd>
+        <MudTd DataLabel="Year">@context.Year</MudTd>
+        <MudTd DataLabel="EntitledDays">@context.EntitledDays</MudTd>
+        <MudTd DataLabel="CarryOverDays">@context.CarryOverDays</MudTd>
+        <MudTd DataLabel="UsedDays">@context.UsedDays</MudTd>
+        <MudTd DataLabel="RemainingDays">@context.RemainingDays</MudTd>
+        <MudTd DataLabel="Actions">
+            <div class="d-flex gap-2">
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                            StartIcon="@Icons.Material.Filled.Edit"
+                            OnClick="@(() => EditLeaveBalanceAsync(context.BalanceId))">Edit</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error"
+                            StartIcon="@Icons.Material.Filled.Delete"
+                            OnClick="@(() => DeleteLeaveBalanceAsync(context.BalanceId))">Delete</MudButton>
+            </div>
+        </MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        <MudText>No leave balances saved yet.</MudText>
+    </NoRecordsContent>
+</MudTable>
+
+
+@code {
+    private bool IsEditing { get; set; }
+    private bool IsLeaveBalanceDialogOpen { get; set; }
+    private bool IsSearchDialogOpen { get; set; }
+    private static readonly DialogOptions LeaveBalanceDialogOptions = new()
+    {
+        BackdropClick = false,
+        CloseOnEscapeKey = false
+    };
+    private LeaveBalanceEntryForm Form { get; set; } = new();
+    private LeaveBalanceSearchForm SearchForm { get; set; } = new();
+    private List<LeaveBalance> RecentLeaveBalances { get; set; } = [];
+    private List<Employee> ExistingEmployees { get; set; } = [];
+    private List<LeaveType> ExistingLeaveTypes { get; set; } = [];
+
+    private Severity FeedbackSeverity { get; set; } = Severity.Info;
+    private string? FeedbackMessage { get; set; }
+    private bool ShowOverLimitConfirmation { get; set; }
+
+    [Inject]
+    public HumanResourcesDbContext Database { get; set; } = null!;
+
+    [Inject]
+    public LeaveBalanceService LeaveBalanceService { get; set; } = null!;
+
+    [Inject]
+    public IDialogService DialogService { get; set; } = null!;
+
+    [Inject]
+    public AuditLogService AuditLogService { get; set; } = null!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await PageAccessService.CanAccessLeaveBalanceAsync(UserSession.CurrentUser))
+        {
+            NavigationManager.NavigateTo("/unauthorized", replace: true);
+            return;
+        }
+        Form = LeaveBalanceEntryForm.CreateDefault();
+        await LoadDataAsync();
+    }
+
+    private async Task OnValidSubmit(EditContext context)
+    {
+        try
+        {
+            if (IsEditing && Form.BalanceId is not null)
+            {
+                var balance = await Database.LeaveBalances
+                    .FirstOrDefaultAsync(b => b.BalanceId == Form.BalanceId.Value);
+                if (balance is null) { SetFeedback(Severity.Error, "Leave balance was not found."); return; }
+
+                balance.EmployeeId = Form.EmployeeId;
+                balance.LeaveTypeId = Form.LeaveTypeId;
+                balance.Year = Form.Year;
+                balance.EntitledDays = Form.EntitledDays;
+                balance.CarryOverDays = Form.CarryOverDays;
+                balance.RecalculateRemainingDays();
+                balance.UpdatedAt = DateTimeOffset.UtcNow;
+
+                await AuditLogService.AppendAsync(AuditActionType.LeaveBalanceUpdated, nameof(LeaveBalance), balance.BalanceId.ToString(), ActorId(), $"EntitledDays={balance.EntitledDays}; CarryOverDays={balance.CarryOverDays}; RemainingDays={balance.RemainingDays:0.##}");
+                await Database.SaveChangesAsync();
+                SetFeedback(Severity.Success, $"Leave balance (ID {balance.BalanceId}) was updated. Remaining days: {balance.RemainingDays:0.##}.");
+                Form = LeaveBalanceEntryForm.CreateDefault();
+                IsEditing = false;
+                IsLeaveBalanceDialogOpen = false;
+                await LoadDataAsync();
+            }
+            else
+            {
+                var result = await LeaveBalanceService.RenewAnnualBalanceAsync(
+                    Form.EmployeeId,
+                    Form.LeaveTypeId,
+                    Form.Year,
+                    ActorId(),
+                    Form.ConfirmedOverLimit);
+
+                if (result.RequiresConfirmation)
+                {
+                    ShowOverLimitConfirmation = true;
+                    SetFeedback(Severity.Warning, result.Message);
+                    return;
+                }
+
+                ShowOverLimitConfirmation = false;
+                SetFeedback(Severity.Success, $"Leave balance renewed. Remaining days: {result.Balance!.RemainingDays:0.##}.");
+                Form = LeaveBalanceEntryForm.CreateDefault();
+                IsLeaveBalanceDialogOpen = false;
+                await LoadDataAsync();
+            }
+        }
+        catch (InvalidOperationException ex)
+        {
+            SetFeedback(Severity.Error, ex.Message);
+        }
+        catch (DbUpdateException ex)
+        {
+            SetFeedback(Severity.Error, ex.GetBaseException().Message);
+        }
+    }
+
+    private void OnInvalidSubmit(EditContext context)
+    {
+        SetFeedback(Severity.Error, "Please correct the validation errors and submit again.");
+    }
+
+    private void OpenLeaveBalanceDialog()
+    {
+        Form = LeaveBalanceEntryForm.CreateDefault();
+        IsEditing = false;
+        FeedbackMessage = null;
+        ShowOverLimitConfirmation = false;
+        IsLeaveBalanceDialogOpen = true;
+    }
+
+    private void CloseLeaveBalanceDialog()
+    {
+        Form = LeaveBalanceEntryForm.CreateDefault();
+        IsEditing = false;
+        FeedbackMessage = null;
+        ShowOverLimitConfirmation = false;
+        IsLeaveBalanceDialogOpen = false;
+    }
+
+    private async Task EditLeaveBalanceAsync(int balanceId)
+    {
+        var balance = await Database.LeaveBalances.AsNoTracking()
+            .FirstOrDefaultAsync(b => b.BalanceId == balanceId);
+        if (balance is null) { SetFeedback(Severity.Error, "Leave balance was not found."); return; }
+
+        Form = new LeaveBalanceEntryForm
+        {
+            BalanceId = balance.BalanceId,
+            EmployeeId = balance.EmployeeId,
+            LeaveTypeId = balance.LeaveTypeId,
+            Year = balance.Year,
+            EntitledDays = balance.EntitledDays,
+            CarryOverDays = balance.CarryOverDays
+        };
+        IsEditing = true;
+        FeedbackMessage = null;
+        ShowOverLimitConfirmation = false;
+        IsLeaveBalanceDialogOpen = true;
+    }
+
+    private async Task DeleteLeaveBalanceAsync(int balanceId)
+    {
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            "Confirm Delete",
+            "Are you sure you want to delete this leave balance? This action cannot be undone.",
+            yesText: "Delete", cancelText: "Cancel");
+        if (confirmed != true) return;
+
+        try
+        {
+            var balance = await Database.LeaveBalances.FirstOrDefaultAsync(b => b.BalanceId == balanceId);
+            if (balance is null) { SetFeedback(Severity.Error, "Leave balance was not found."); return; }
+
+            Database.LeaveBalances.Remove(balance);
+            await AuditLogService.AppendAsync(AuditActionType.LeaveBalanceDeleted, nameof(LeaveBalance), balanceId.ToString(), ActorId(), null);
+            await Database.SaveChangesAsync();
+            SetFeedback(Severity.Success, $"Leave balance (ID {balanceId}) was deleted.");
+            await LoadDataAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            SetFeedback(Severity.Error, $"Leave balance could not be deleted. {ex.GetBaseException().Message}");
+        }
+    }
+
+    private async Task LoadDataAsync()
+    {
+        ExistingEmployees = await Database.Employees
+            .AsNoTracking()
+            .OrderBy(e => e.FirstName)
+            .ToListAsync();
+
+        ExistingLeaveTypes = await Database.LeaveTypes
+            .AsNoTracking()
+            .OrderBy(lt => lt.Name)
+            .ToListAsync();
+
+        RecentLeaveBalances = await Database.LeaveBalances
+            .AsNoTracking()
+            .OrderByDescending(balance => balance.Year)
+            .ThenBy(balance => balance.EmployeeId)
+            .ThenBy(balance => balance.LeaveTypeId)
+            .Take(25)
+            .ToListAsync();
+    }
+
+    private void SetFeedback(Severity severity, string message)
+    {
+        FeedbackSeverity = severity;
+        FeedbackMessage = message;
+    }
+
+    private void OpenSearchDialog()
+    {
+        SearchForm = new LeaveBalanceSearchForm();
+        IsSearchDialogOpen = true;
+    }
+
+    private void CloseSearchDialog()
+    {
+        IsSearchDialogOpen = false;
+    }
+
+    private async Task PerformSearchAsync()
+    {
+        var query = Database.LeaveBalances.AsNoTracking().AsQueryable();
+
+        if (SearchForm.BalanceId.HasValue)
+            query = query.Where(b => b.BalanceId == SearchForm.BalanceId.Value);
+
+        if (SearchForm.EmployeeId.HasValue)
+            query = query.Where(b => b.EmployeeId == SearchForm.EmployeeId.Value);
+
+        if (SearchForm.LeaveTypeId.HasValue)
+            query = query.Where(b => b.LeaveTypeId == SearchForm.LeaveTypeId.Value);
+
+        if (SearchForm.Year.HasValue)
+            query = query.Where(b => b.Year == SearchForm.Year.Value);
+
+        RecentLeaveBalances = await query
+            .OrderByDescending(b => b.Year).ThenBy(b => b.EmployeeId).Take(25).ToListAsync();
+        IsSearchDialogOpen = false;
+    }
+
+    private string ActorId() => UserSession.CurrentUser?.UserName ?? "System";
+
+    private sealed class LeaveBalanceEntryForm
+    {
+        public int? BalanceId { get; set; }
+
+        [Range(1, int.MaxValue, ErrorMessage = "Employee is required.")]
+        public int EmployeeId { get; set; }
+
+        [Range(1, int.MaxValue, ErrorMessage = "Leave type is required.")]
+        public int LeaveTypeId { get; set; }
+
+        [Range(2000, int.MaxValue, ErrorMessage = "Year must be 2000 or later.")]
+        public int Year { get; set; }
+
+        public decimal EntitledDays { get; set; }
+        public decimal CarryOverDays { get; set; }
+        public bool ConfirmedOverLimit { get; set; }
+
+        public static LeaveBalanceEntryForm CreateDefault()
+        {
+            return new LeaveBalanceEntryForm
+            {
+                Year = DateTime.UtcNow.Year
+            };
+        }
+    }
+
+    private sealed class LeaveBalanceSearchForm
+    {
+        public int? BalanceId { get; set; }
+        public int? EmployeeId { get; set; }
+        public int? LeaveTypeId { get; set; }
+        public int? Year { get; set; }
+    }
+}

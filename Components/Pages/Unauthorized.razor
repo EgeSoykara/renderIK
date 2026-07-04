@@ -1,0 +1,19 @@
+@page "/unauthorized"
+@using Microsoft.AspNetCore.Http
+
+<PageTitle>Unauthorized</PageTitle>
+
+<h3>Unauthorized</h3>
+<p>Bu sayfaya erişim yetkiniz yok.</p>
+
+@code {
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
+    protected override void OnInitialized()
+    {
+        if (HttpContext is not null)
+        {
+            HttpContext.Response.StatusCode = StatusCodes.Status403Forbidden;
+        }
+    }
+}

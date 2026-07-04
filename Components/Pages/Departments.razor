@@ -1,0 +1,327 @@
+@page "/Departments"
+@using System.ComponentModel.DataAnnotations
+@using IK.Web.Database
+@using IK.Web.Models
+@using IK.Web.Services
+@using Microsoft.EntityFrameworkCore
+@inject UserSession UserSession
+@inject NavigationManager NavigationManager
+@inject PageAccessService PageAccessService
+
+<h3>Departments</h3>
+
+<MudText Typo="Typo.body1" Class="mb-4">
+    Create a department. ParentDepartmentId and RegionManager are optional.
+</MudText>
+@if (FeedbackMessage is not null && !IsDepartmentDialogOpen)
+{
+    <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+}
+<MudDialog @bind-Visible="IsDepartmentDialogOpen" Options="DepartmentDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">@(IsEditing ? "Edit Department" : "Create Department")</MudText>
+    </TitleContent>
+    <DialogContent>
+        @if (FeedbackMessage is not null)
+        {
+            <MudAlert Severity="@FeedbackSeverity" Dense="true" Class="mb-4">@FeedbackMessage</MudAlert>
+        }
+        <EditForm Model="@Form" OnValidSubmit="OnValidSubmit" OnInvalidSubmit="OnInvalidSubmit" FormName="DepartmentsForm">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <MudTextField T="string" @bind-Value="Form.DepartmentName" Label="Department Name" />
+            <MudSelect T="int?" @bind-Value="Form.ParentDepartmentId" Label="Parent Department" Clearable="true">
+                <MudSelectItem T="int?" Value="@((int?)null)">None (top-level)</MudSelectItem>
+                @foreach (var dept in ExistingDepartments.Where(d => d.DepartmentId != Form.DepartmentId))
+                {
+                    <MudSelectItem T="int?" Value="@((int?)dept.DepartmentId)">
+                        @($"{dept.DepartmentName} (ID {dept.DepartmentId})")
+                    </MudSelectItem>
+                }
+            </MudSelect>
+            <div class="d-flex justify-end gap-2 mt-4">
+                <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CloseDepartmentDialog">
+                    Cancel
+                </MudButton>
+                <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary">
+                    @(IsEditing ? "Update" : "Submit")
+                </MudButton>
+            </div>
+        </EditForm>
+    </DialogContent>
+</MudDialog>
+<MudDivider Class="my-4" />
+
+<MudDialog @bind-Visible="IsSearchDialogOpen">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Search Departments</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField T="int?" @bind-Value="SearchForm.DepartmentId" Label="Department ID" />
+        <MudTextField T="string" @bind-Value="SearchForm.DepartmentName" Label="Name (contains)" />
+        <MudTextField T="int?" @bind-Value="SearchForm.ParentDepartmentId" Label="Parent Department ID" />
+        <div class="d-flex justify-end gap-2 mt-4">
+            <MudButton Variant="Variant.Text" Color="Color.Default" OnClick="CloseSearchDialog">Cancel</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="PerformSearchAsync">Search</MudButton>
+        </div>
+    </DialogContent>
+</MudDialog>
+
+<MudTable Items="@RecentDepartments" Dense="true" Hover="true">
+    <ToolBarContent>
+        <MudSpacer />
+        <MudIconButton class="mr-5" OnClick="OpenSearchDialog" Icon="@Icons.Material.Filled.Search" Color="Color.Primary"/>
+        <MudFab OnClick="OpenDepartmentDialog" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Size="Size.Small" />
+    </ToolBarContent>
+    <HeaderContent>
+        <MudTh>DepartmentId</MudTh>
+        <MudTh>DepartmentName</MudTh>
+        <MudTh>ParentDepartmentId</MudTh>
+        <MudTh>Actions</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="DepartmentId">@context.DepartmentId</MudTd>
+        <MudTd DataLabel="DepartmentName">@context.DepartmentName</MudTd>
+        <MudTd DataLabel="ParentDepartmentId">@context.ParentDepartmentId</MudTd>
+        <MudTd DataLabel="Actions">
+            <div class="d-flex gap-2">
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                            StartIcon="@Icons.Material.Filled.Edit"
+                            OnClick="@(() => EditDepartmentAsync(context.DepartmentId))">Edit</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error"
+                            StartIcon="@Icons.Material.Filled.Delete"
+                            OnClick="@(() => DeleteDepartmentAsync(context.DepartmentId))">Delete</MudButton>
+            </div>
+        </MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        <MudText>No departments saved yet.</MudText>
+    </NoRecordsContent>
+</MudTable>
+
+
+@code {
+    private bool IsEditing { get; set; }
+    private bool IsDepartmentDialogOpen { get; set; }
+    private bool IsSearchDialogOpen { get; set; }
+    private static readonly DialogOptions DepartmentDialogOptions = new()
+    {
+        BackdropClick = false,
+        CloseOnEscapeKey = false
+    };
+    private DepartmentEntryForm Form { get; set; } = new();
+    private DepartmentSearchForm SearchForm { get; set; } = new();
+    private List<Department> ExistingDepartments { get; set; } = [];
+    private List<Department> RecentDepartments { get; set; } = [];
+
+    private Severity FeedbackSeverity { get; set; } = Severity.Info;
+    private string? FeedbackMessage { get; set; }
+
+    [Inject]
+    public HumanResourcesDbContext Database { get; set; } = null!;
+
+    [Inject]
+    public IDialogService DialogService { get; set; } = null!;
+
+    [Inject]
+    public AuditLogService AuditLogService { get; set; } = null!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var canAccess = await PageAccessService.CanAccessDepartmentsAsync(UserSession.CurrentUser);
+
+        if (!canAccess)
+        {
+            NavigationManager.NavigateTo("/unauthorized", replace: true);
+            return;
+        }
+
+        if (UserSession.CurrentUser is null)
+        {
+            SetFeedback(Severity.Info, "Bootstrap mode is active. Create the first department, then create the first employee so the authorized admin user can sign in.");
+        }
+
+        Form = new DepartmentEntryForm();
+        await LoadDataAsync();
+    }
+
+    private async Task OnValidSubmit(EditContext context)
+    {
+        try
+        {
+            if (IsEditing && Form.DepartmentId is not null)
+            {
+                var department = await Database.Departments
+                    .FirstOrDefaultAsync(d => d.DepartmentId == Form.DepartmentId.Value);
+
+                if (department is null) { SetFeedback(Severity.Error, "Department was not found."); return; }
+
+                department.DepartmentName = Form.DepartmentName.Trim();
+                department.ParentDepartmentId = Form.ParentDepartmentId;
+
+                await AuditLogService.AppendAsync(AuditActionType.DepartmentUpdated, nameof(Department), department.DepartmentId.ToString(), ActorId(), $"Name={department.DepartmentName}");
+                await Database.SaveChangesAsync();
+                SetFeedback(Severity.Success, $"Department '{department.DepartmentName}' (ID {department.DepartmentId}) was updated.");
+            }
+            else
+            {
+                var department = new Department
+                {
+                    DepartmentName = Form.DepartmentName.Trim(),
+                    ParentDepartmentId = Form.ParentDepartmentId,
+                };
+
+                Database.Departments.Add(department);
+                await Database.SaveChangesAsync();
+                await AuditLogService.AppendAsync(AuditActionType.DepartmentCreated, nameof(Department), department.DepartmentId.ToString(), ActorId(), $"Name={department.DepartmentName}");
+                await Database.SaveChangesAsync();
+                SetFeedback(Severity.Success, $"Department '{department.DepartmentName}' (ID {department.DepartmentId}) was saved.");
+            }
+
+            Form = new DepartmentEntryForm();
+            IsEditing = false;
+            IsDepartmentDialogOpen = false;
+            await LoadDataAsync();
+        }
+        catch (DbUpdateException ex)
+        {
+            if (ex.InnerException is Microsoft.Data.SqlClient.SqlException sqlEx && sqlEx.Number == 2601)
+                SetFeedback(Severity.Error, "A department with this name already exists.");
+            else
+                SetFeedback(Severity.Error, ex.GetBaseException().Message);
+        }
+    }
+
+    private void OnInvalidSubmit(EditContext context)
+    {
+        SetFeedback(Severity.Error, "Please correct the validation errors and submit again.");
+    }
+    private void OpenDepartmentDialog()
+    {
+        Form = new DepartmentEntryForm();
+        IsEditing = false;
+        FeedbackMessage = null;
+        IsDepartmentDialogOpen = true;
+    }
+
+    private void CloseDepartmentDialog()
+    {
+        Form = new DepartmentEntryForm();
+        IsEditing = false;
+        FeedbackMessage = null;
+        IsDepartmentDialogOpen = false;
+    }
+
+    private async Task EditDepartmentAsync(int departmentId)
+    {
+        var department = await Database.Departments.AsNoTracking()
+            .FirstOrDefaultAsync(d => d.DepartmentId == departmentId);
+        if (department is null) { SetFeedback(Severity.Error, "Department was not found."); return; }
+
+        Form = new DepartmentEntryForm
+        {
+            DepartmentId = department.DepartmentId,
+            DepartmentName = department.DepartmentName,
+            ParentDepartmentId = department.ParentDepartmentId
+        };
+        IsEditing = true;
+        FeedbackMessage = null;
+        IsDepartmentDialogOpen = true;
+    }
+
+    private async Task DeleteDepartmentAsync(int departmentId)
+    {
+        var confirmed = await DialogService.ShowMessageBoxAsync(
+            "Confirm Delete",
+            "Are you sure you want to delete this department? This action cannot be undone.",
+            yesText: "Delete", cancelText: "Cancel");
+        if (confirmed != true) return;
+
+        try
+        {
+            var department = await Database.Departments.FirstOrDefaultAsync(d => d.DepartmentId == departmentId);
+            if (department is null) { SetFeedback(Severity.Error, "Department was not found."); return; }
+
+            var hasEmployees = await Database.Employees.AnyAsync(e => e.DepartmentId == departmentId);
+            if (hasEmployees) { SetFeedback(Severity.Error, $"Cannot delete '{department.DepartmentName}' — it has employees assigned to it. Reassign them first."); return; }
+
+            var hasSubDepartments = await Database.Departments.AnyAsync(d => d.ParentDepartmentId == departmentId);
+            if (hasSubDepartments) { SetFeedback(Severity.Error, $"Cannot delete '{department.DepartmentName}' — it has sub-departments. Delete those first."); return; }
+
+            Database.Departments.Remove(department);
+            await AuditLogService.AppendAsync(AuditActionType.DepartmentDeleted, nameof(Department), departmentId.ToString(), ActorId(), $"Name={department.DepartmentName}");
+            await Database.SaveChangesAsync();
+            SetFeedback(Severity.Success, $"Department '{department.DepartmentName}' was deleted.");
+            await LoadDataAsync();
+        }
+        catch (DbUpdateException)
+        {
+            SetFeedback(Severity.Error, "Cannot delete this department — it is still referenced by other records.");
+        }
+    }
+    private async Task LoadDataAsync()
+    {
+        ExistingDepartments = await Database.Departments
+            .AsNoTracking()
+            .OrderBy(d => d.DepartmentName)
+            .ToListAsync();
+        RecentDepartments = await Database.Departments
+            .AsNoTracking()
+            .OrderByDescending(d => d.DepartmentId)
+            .ToListAsync();
+    }
+
+    private void SetFeedback(Severity severity, string message)
+    {
+        FeedbackSeverity = severity;
+        FeedbackMessage = message;
+    }
+
+    private void OpenSearchDialog()
+    {
+        SearchForm = new DepartmentSearchForm();
+        IsSearchDialogOpen = true;
+    }
+
+    private void CloseSearchDialog()
+    {
+        IsSearchDialogOpen = false;
+    }
+
+    private async Task PerformSearchAsync()
+    {
+        var query = Database.Departments.AsNoTracking().AsQueryable();
+
+        if (SearchForm.DepartmentId.HasValue)
+            query = query.Where(d => d.DepartmentId == SearchForm.DepartmentId.Value);
+
+        if (!string.IsNullOrWhiteSpace(SearchForm.DepartmentName))
+            query = query.Where(d => d.DepartmentName.Contains(SearchForm.DepartmentName));
+
+        if (SearchForm.ParentDepartmentId.HasValue)
+            query = query.Where(d => d.ParentDepartmentId == SearchForm.ParentDepartmentId.Value);
+
+        RecentDepartments = await query.OrderByDescending(d => d.DepartmentId).Take(25).ToListAsync();
+        IsSearchDialogOpen = false;
+    }
+
+    private string ActorId() => UserSession.CurrentUser?.UserName ?? "System";
+
+    private sealed class DepartmentEntryForm
+    {
+        public int? DepartmentId { get; set; }
+
+        [Required(ErrorMessage = "Department name is required.")]
+        [MaxLength(120)]
+        public string DepartmentName { get; set; } = string.Empty;
+
+        public int? ParentDepartmentId { get; set; }
+    }
+
+    private sealed class DepartmentSearchForm
+    {
+        public int? DepartmentId { get; set; }
+        public string? DepartmentName { get; set; }
+        public int? ParentDepartmentId { get; set; }
+    }
+}
